@@ -16,7 +16,10 @@
     directXtream: false,
     lastPlayUrl: null,
     fallbackStreamUrl: null,
+    ready: false,
     hasPlayed: false,
+    playTicks: 0,
+    needsReconnectOnResume: false,
     directRetryCount: 0,
     smoothSince: 0,
     retryTimer: null,
@@ -25,8 +28,10 @@
     durationSecs: 0,
     audioTracks: [],
     selectedAudioIdx: 0,
+    userAudioIdx: -1,
     subtitleTracks: [],
     selectedSubIdx: -1,
+    userSubIdx: -1,
     nextEp: null,
     triedHlsFallback: false,
     osdTimer: null,
@@ -77,16 +82,38 @@
     el('playerSpinner').classList.add('hidden');
   }
 
-  function showOsd() {
+  function showOsd(delayMs) {
     el('playerOsd').classList.remove('osd-hidden');
     clearTimeout(state.osdTimer);
+    state.osdTimer = null;
     if (!state.paused) {
+      var ms = typeof delayMs === 'number' && delayMs > 0 ? delayMs : 4500;
       state.osdTimer = setTimeout(function () {
+        state.osdTimer = null;
         if (state.active && !state.paused) {
           el('playerOsd').classList.add('osd-hidden');
         }
-      }, 4500);
+      }, ms);
     }
+  }
+
+  function ensureOsdAutoHide() {
+    if (state.active && state.ready && !state.paused && !state.osdTimer && !el('playerOsd').classList.contains('osd-hidden')) {
+      showOsd(3000);
+    }
+  }
+
+  function isCodecOrFormatError(errType) {
+    var s = String(errType || '').toUpperCase();
+    return s.indexOf('NOT_SUPPORTED') !== -1 ||
+      s.indexOf('INVALID_CODEC') !== -1 ||
+      s.indexOf('CODEC') !== -1 ||
+      s.indexOf('FORMAT') !== -1;
+  }
+
+  function currentAudioOrder() {
+    var tr = state.audioTracks[state.selectedAudioIdx];
+    return tr ? tr.index : undefined;
   }
 
   function updateProgressUi() {
@@ -120,6 +147,7 @@
 
   function stopHardwareEngines() {
     clearTimeout(state.osdTimer);
+    state.osdTimer = null;
     clearTimeout(state.retryTimer);
     state.retryTimer = null;
     el('subBox').textContent = '';
@@ -181,16 +209,25 @@
     }
   }
 
-  function selectPreferredFrenchAudio() {
-    if (!hasAvplay() || state.usingHls || state.audioTracks.length <= 1) return;
+  function applyPreferredAudioAndSubs() {
+    if (!hasAvplay() || state.usingHls) return;
     // Samsung AVPlay requires PLAYING or PAUSED state for setSelectTrack
-    for (var j = 0; j < state.audioTracks.length; j++) {
-      var l = String(state.audioTracks[j].lang || '').toLowerCase();
-      if (l === 'fre' || l === 'fra' || l === 'fr' || l.indexOf('french') !== -1) {
-        state.selectedAudioIdx = j;
-        try { window.webapis.avplay.setSelectTrack('AUDIO', state.audioTracks[j].index); } catch (_e) {}
-        break;
+    if (state.userAudioIdx >= 0 && state.userAudioIdx < state.audioTracks.length) {
+      state.selectedAudioIdx = state.userAudioIdx;
+      try { window.webapis.avplay.setSelectTrack('AUDIO', state.audioTracks[state.userAudioIdx].index); } catch (_e0) {}
+    } else if (state.audioTracks.length > 1) {
+      for (var j = 0; j < state.audioTracks.length; j++) {
+        var l = String(state.audioTracks[j].lang || '').toLowerCase();
+        if (l === 'fre' || l === 'fra' || l === 'fr' || l.indexOf('french') !== -1) {
+          state.selectedAudioIdx = j;
+          try { window.webapis.avplay.setSelectTrack('AUDIO', state.audioTracks[j].index); } catch (_e) {}
+          break;
+        }
       }
+    }
+    if (state.userSubIdx >= 0 && state.userSubIdx < state.subtitleTracks.length) {
+      state.selectedSubIdx = state.userSubIdx;
+      try { window.webapis.avplay.setSelectTrack('TEXT', state.subtitleTracks[state.userSubIdx].index); } catch (_e2) {}
     }
   }
 
@@ -223,9 +260,13 @@
       av.setDisplayRect(0, 0, 1920, 1080);
       av.setDisplayMethod('PLAYER_DISPLAY_MODE_LETTER_BOX');
     } catch (_openErr) {
+      if (!state.usingHls && state.hasPlayed && state.directRetryCount < 5) {
+        retryDirectPlayback(seq, false);
+        return;
+      }
       if (!state.directXtream && !state.usingHls && !state.triedHlsFallback) {
         state.triedHlsFallback = true;
-        void startHlsPlayback(state.positionSecs || 0);
+        void startHlsPlayback(state.positionSecs || 0, currentAudioOrder());
         return;
       }
       hideSpinner();
@@ -240,7 +281,10 @@
       onbufferingcomplete: function () { if (seq === state.playSeq) hideSpinner(); },
       oncurrentplaytime: function (ms) {
         if (!state.active || seq !== state.playSeq) return;
-        state.hasPlayed = true;
+        state.playTicks++;
+        if (state.playTicks >= 2 || (ms || 0) >= 1500) {
+          state.hasPlayed = true;
+        }
         if (!state.smoothSince) state.smoothSince = Date.now();
         else if (state.directRetryCount > 0 && Date.now() - state.smoothSince > 30000) {
           state.directRetryCount = 0;
@@ -248,6 +292,7 @@
         var relSecs = Math.floor((ms || 0) / 1000);
         state.positionSecs = state.usingHls ? (state.hlsStartSecs + relSecs) : relSecs;
         updateProgressUi();
+        ensureOsdAutoHide();
         syncProgress(false);
       },
       onsubtitlechange: function (_dur, text) {
@@ -273,10 +318,39 @@
       },
       onerror: function (errType) {
         if (!state.active || seq !== state.playSeq) return;
-        // Mid-playback network hiccup after video already played cleanly: retry Direct Play
-        // at current position instead of panicking into PC CPU transcoding!
-        if (!state.usingHls && state.hasPlayed && state.directRetryCount < 2) {
-          retryDirectPlayback(seq);
+        var codecErr = isCodecOrFormatError(errType);
+
+        // If connection dropped while user had PAUSED the movie, NEVER auto-resume playback
+        // in an empty living room — park cleanly and reconnect when user presses Resume!
+        if (state.paused && !codecErr) {
+          stopHardwareEngines();
+          hideSpinner();
+          state.ready = false;
+          state.needsReconnectOnResume = true;
+          showOsd();
+          return;
+        }
+
+        // Codec/format unsupported (e.g. remote MKV with DTS audio): jump straight to PC HLS
+        // audio/video remux without wasting 5 Direct Play retries.
+        if (codecErr && !state.directXtream && !state.usingHls && !state.triedHlsFallback) {
+          state.triedHlsFallback = true;
+          if (state.onToast) state.onToast('Bascule automatique en conversion audio/vidéo PC…');
+          void startHlsPlayback(state.positionSecs || 0, currentAudioOrder());
+          return;
+        }
+
+        // Mid-playback network/CDN hiccup after video already played cleanly:
+        // Samsung TV hardware already proved it decodes this codec — keep retrying
+        // Direct Play with progressive backoff instead of dumping into CPU libx264 HLS!
+        if (!state.usingHls && state.hasPlayed && !codecErr) {
+          if (state.directRetryCount < 5) {
+            retryDirectPlayback(seq, false);
+            return;
+          }
+          hideSpinner();
+          if (state.onToast) state.onToast('Connexion IPTV interrompue (' + errType + ') — réessayez la lecture.');
+          stop();
           return;
         }
         if (state.directXtream) {
@@ -294,18 +368,18 @@
           stop();
           return;
         }
-        // Automatic fallback to PC HLS audio/video remux if Direct Play hits an unsupported codec
+        // Automatic fallback to PC HLS audio/video remux when initial open/decode fails
         if (!state.usingHls && !state.triedHlsFallback) {
           state.triedHlsFallback = true;
           if (state.onToast) state.onToast('Bascule automatique en conversion audio/vidéo PC…');
-          void startHlsPlayback(state.positionSecs || 0);
+          void startHlsPlayback(state.positionSecs || 0, currentAudioOrder());
           return;
         }
-        if (state.usingHls && state.hasPlayed && state.directRetryCount < 1) {
+        if (state.usingHls && state.hasPlayed && state.directRetryCount < 2) {
           state.directRetryCount++;
           state.smoothSince = 0;
           showSpinner('Reconnexion du flux…');
-          void startHlsPlayback(state.positionSecs || 0);
+          void startHlsPlayback(state.positionSecs || 0, currentAudioOrder());
           return;
         }
         hideSpinner();
@@ -326,11 +400,12 @@
         }
         var startPlayback = function () {
           if (!state.active || seq !== state.playSeq) return;
-          state.hasPlayed = true;
+          state.ready = true;
+          state.needsReconnectOnResume = false;
           state.paused = false;
           el('osdToggle').textContent = '⏸ Pause';
           try { av.play(); } catch (_e) {}
-          selectPreferredFrenchAudio();
+          applyPreferredAudioAndSubs();
           showOsd();
           notifyStateChange();
         };
@@ -344,6 +419,19 @@
       },
       function () {
         if (!state.active || seq !== state.playSeq) return;
+        // During a mid-playback reconnect retry, a transient 502 from prepareAsync MUST
+        // continue the 5-attempt Direct Play backoff instead of dropping into CPU libx264 HLS!
+        if (!state.usingHls && state.hasPlayed && state.directRetryCount < 5) {
+          retryDirectPlayback(seq, false);
+          return;
+        }
+        if (state.usingHls && state.hasPlayed && state.directRetryCount < 2) {
+          state.directRetryCount++;
+          state.smoothSince = 0;
+          showSpinner('Reconnexion du flux…');
+          void startHlsPlayback(state.positionSecs || 0, currentAudioOrder());
+          return;
+        }
         if (state.directXtream) {
           if (state.fallbackStreamUrl) {
             var fb = state.fallbackStreamUrl;
@@ -361,7 +449,7 @@
         }
         if (!state.usingHls && !state.triedHlsFallback) {
           state.triedHlsFallback = true;
-          void startHlsPlayback(state.positionSecs || 0);
+          void startHlsPlayback(state.positionSecs || 0, currentAudioOrder());
           return;
         }
         hideSpinner();
@@ -399,6 +487,7 @@
       var rel = Math.floor(fv.currentTime || 0);
       state.positionSecs = state.usingHls ? (state.hlsStartSecs + rel) : rel;
       updateProgressUi();
+      ensureOsdAutoHide();
       syncProgress(false);
     };
     fv.onended = function () {
@@ -410,6 +499,8 @@
       hideSpinner();
       if (state.onToast) state.onToast('Aperçu navigateur : utilisez la TV Samsung pour les MKV natifs.');
     };
+    state.ready = true;
+    state.needsReconnectOnResume = false;
     state.paused = false;
     el('osdToggle').textContent = '⏸ Pause';
     fv.play().catch(function () { hideSpinner(); });
@@ -461,12 +552,18 @@
     }
   }
 
-  function retryDirectPlayback(seq) {
+  function retryDirectPlayback(seq, immediate) {
     state.directRetryCount++;
     state.smoothSince = 0;
+    state.ready = false;
     var resumeMs = state.live ? 0 : Math.max(0, Math.floor(state.positionSecs || 0)) * 1000;
+    var delays = [1500, 2500, 4000, 6000, 8000];
+    var delayMs = immediate ? 50 : delays[Math.min(state.directRetryCount - 1, delays.length - 1)];
     stopHardwareEngines();
-    showSpinner('Reconnexion du flux (' + state.directRetryCount + '/2)…');
+    showSpinner(immediate ? 'Reprise de la lecture…' : ('Micro-coupure réseau — reprise (' + state.directRetryCount + '/5)…'));
+    if (!immediate && state.directRetryCount === 1 && state.onToast) {
+      state.onToast('Micro-coupure du flux IPTV — reprise automatique…');
+    }
     state.retryTimer = setTimeout(function () {
       state.retryTimer = null;
       if (!state.active || seq !== state.playSeq) return;
@@ -482,16 +579,15 @@
         })
         .catch(function () {
           if (!state.active || seq !== state.playSeq) return;
-          if (!state.triedHlsFallback) {
-            state.triedHlsFallback = true;
-            void startHlsPlayback(state.positionSecs || 0);
+          if (state.directRetryCount < 5) {
+            retryDirectPlayback(seq, false);
           } else {
             hideSpinner();
             if (state.onToast) state.onToast('Connexion perdue avec le serveur.');
             stop();
           }
         });
-    }, 1500);
+    }, delayMs);
   }
 
   async function play(payload, opts) {
@@ -510,12 +606,17 @@
     state.directXtream = false;
     state.lastPlayUrl = null;
     state.fallbackStreamUrl = null;
+    state.ready = false;
     state.hasPlayed = false;
+    state.playTicks = 0;
+    state.needsReconnectOnResume = false;
     state.directRetryCount = 0;
     state.smoothSince = 0;
     state.paused = false;
     state.positionSecs = 0;
     state.durationSecs = 0;
+    state.userAudioIdx = -1;
+    state.userSubIdx = -1;
     state.nextEp = options.nextEp || null;
     state.lastProgressSentAt = 0;
 
@@ -525,7 +626,10 @@
     el('osdMode').textContent = 'Direct Play';
     el('osdNextEp').classList.toggle('hidden', !state.nextEp);
     showSpinner('Ouverture de la vidéo…');
-    showOsd();
+    // Keep OSD visible without flashing during initial prepareAsync; auto-hide starts in startPlayback()
+    el('playerOsd').classList.remove('osd-hidden');
+    clearTimeout(state.osdTimer);
+    state.osdTimer = null;
     el('osdToggle').focus();
     notifyStateChange();
 
@@ -574,12 +678,35 @@
     togglePause();
   }
 
+  function reconnectFromPause() {
+    state.needsReconnectOnResume = false;
+    state.paused = false;
+    state.directRetryCount = 0;
+    el('osdToggle').textContent = '⏸ Pause';
+    showOsd(2500);
+    notifyStateChange();
+    if (state.usingHls) {
+      void startHlsPlayback(state.positionSecs || 0, currentAudioOrder());
+    } else {
+      retryDirectPlayback(state.playSeq, true);
+    }
+  }
+
   function togglePause() {
-    if (!state.active) return;
-    showOsd();
+    if (!state.active || state.retryTimer) return;
+    if (!state.ready && !state.needsReconnectOnResume) return;
+    if (state.paused && state.needsReconnectOnResume) {
+      reconnectFromPause();
+      return;
+    }
     if (state.usingAvplay && hasAvplay()) {
       try {
         if (state.paused) {
+          var avState = window.webapis.avplay.getState();
+          if (avState === 'NONE' || avState === 'IDLE') {
+            reconnectFromPause();
+            return;
+          }
           window.webapis.avplay.play();
           state.paused = false;
         } else {
@@ -587,13 +714,20 @@
           state.paused = true;
           syncProgress(true);
         }
-      } catch (_e) {}
+      } catch (_e) {
+        if (state.paused) {
+          reconnectFromPause();
+          return;
+        }
+      }
     } else {
       var fv = el('fallbackVideo');
       if (fv.paused) { fv.play().catch(function () {}); state.paused = false; }
       else { fv.pause(); state.paused = true; syncProgress(true); }
     }
     el('osdToggle').textContent = state.paused ? '▶ Reprendre' : '⏸ Pause';
+    // Schedule auto-hide AFTER state.paused is updated so resuming clears the OSD bars
+    showOsd(state.paused ? undefined : 2500);
     notifyStateChange();
   }
 
@@ -635,6 +769,7 @@
       return;
     }
     state.selectedAudioIdx = (state.selectedAudioIdx + 1) % state.audioTracks.length;
+    state.userAudioIdx = state.selectedAudioIdx;
     var track = state.audioTracks[state.selectedAudioIdx];
     if (state.usingHls) {
       if (state.onToast) state.onToast('Audio : ' + track.lang);
@@ -658,12 +793,14 @@
     state.selectedSubIdx++;
     if (state.selectedSubIdx >= state.subtitleTracks.length) {
       state.selectedSubIdx = -1;
+      state.userSubIdx = -1;
       el('subBox').textContent = '';
       el('subBox').classList.add('hidden');
       if (state.onToast) state.onToast('Sous-titres : désactivés');
       notifyStateChange();
       return;
     }
+    state.userSubIdx = state.selectedSubIdx;
     var sub = state.subtitleTracks[state.selectedSubIdx];
     if (state.usingAvplay && hasAvplay()) {
       try {
@@ -685,6 +822,8 @@
     state.playSeq++;
     syncProgress(true);
     state.active = false;
+    state.ready = false;
+    state.needsReconnectOnResume = false;
     stopHardwareEngines();
     stopRemoteHlsSession();
     hideSpinner();
@@ -694,11 +833,17 @@
     if (state.onClose) state.onClose();
   }
 
-  // Release TV hardware decoder and PC HLS/provider lock immediately when user leaves app (Home / HDMI switch)
+  // Release TV hardware decoder and PC HLS/provider lock immediately when user leaves app (Home / HDMI switch / standby)
   document.addEventListener('visibilitychange', function () {
     if (document.hidden && state.active) {
       stop();
     }
+  });
+  window.addEventListener('pagehide', function () {
+    if (state.active) stop();
+  });
+  window.addEventListener('beforeunload', function () {
+    if (state.active) stop();
   });
 
   el('osdToggle').onclick = togglePause;

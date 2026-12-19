@@ -1867,4 +1867,272 @@ describe('Remote playback activity tracking (PC "Qui regarde quoi")', () => {
     }
     expect(stateJson.tizen.player.payload).toEqual({ type: 'episode', id: 9901, seriesId: 99 })
   })
+
+  it('auto-hides Tizen OSD action bars after pausing and resuming playback', async () => {
+    vi.useFakeTimers()
+    try {
+      const makeClassList = () => {
+        const set = new Set<string>()
+        return {
+          add: (...cls: string[]) => cls.forEach((c) => set.add(c)),
+          remove: (...cls: string[]) => cls.forEach((c) => set.delete(c)),
+          toggle: (c: string, force?: boolean) => {
+            if (force === undefined) {
+              if (set.has(c)) set.delete(c)
+              else set.add(c)
+            } else if (force) set.add(c)
+            else set.delete(c)
+          },
+          contains: (c: string) => set.has(c)
+        }
+      }
+      const elements = new Map<string, Record<string, unknown>>()
+      const getEl = (id: string) => {
+        let el = elements.get(id)
+        if (!el) {
+          el = {
+            id,
+            textContent: '',
+            style: {},
+            classList: makeClassList(),
+            focus: vi.fn(),
+            pause: vi.fn(),
+            play: vi.fn().mockResolvedValue(undefined),
+            removeAttribute: vi.fn(),
+            load: vi.fn(),
+            paused: false
+          }
+          elements.set(id, el)
+        }
+        return el
+      }
+
+      let avState = 'IDLE'
+      const mockAvplay = {
+        open: vi.fn(() => {
+          avState = 'IDLE'
+        }),
+        setDisplayRect: vi.fn(),
+        setDisplayMethod: vi.fn(),
+        setListener: vi.fn(),
+        prepareAsync: vi.fn((ok: () => void) => {
+          avState = 'READY'
+          ok()
+        }),
+        getDuration: vi.fn(() => 7200_000),
+        getTotalTrackInfo: vi.fn(() => []),
+        play: vi.fn(() => {
+          avState = 'PLAYING'
+        }),
+        pause: vi.fn(() => {
+          avState = 'PAUSED'
+        }),
+        stop: vi.fn(() => {
+          avState = 'IDLE'
+        }),
+        close: vi.fn(() => {
+          avState = 'NONE'
+        }),
+        getState: vi.fn(() => avState)
+      }
+
+      const sandboxWindow: Record<string, unknown> = {
+        addEventListener: vi.fn(),
+        webapis: { avplay: mockAvplay },
+        TV2026Api: {
+          post: vi.fn(async (url: string) => {
+            if (url === '/api/media-link') {
+              return { streamUrl: 'http://192.168.1.50:8765/media/tok', title: 'Test Film', durationSecs: 7200 }
+            }
+            return { ok: true }
+          })
+        }
+      }
+      const sandboxDocument = {
+        hidden: false,
+        body: { classList: makeClassList() },
+        getElementById: getEl,
+        addEventListener: vi.fn()
+      }
+
+      const code = fs.readFileSync(path.resolve('tizen-app/js/avplay.js'), 'utf8')
+      const ctx = vm.createContext({
+        window: sandboxWindow,
+        document: sandboxDocument,
+        URL,
+        setTimeout,
+        clearTimeout,
+        Date,
+        Math,
+        Number,
+        String,
+        Boolean,
+        Array,
+        Object,
+        JSON,
+        isFinite
+      })
+      vm.runInContext(code, ctx)
+
+      const player = sandboxWindow.TV2026Player as {
+        play: (payload: { type: string; id: number }, opts?: { title?: string }) => Promise<void>
+        togglePause: () => void
+        pause: () => void
+        resume: () => void
+        isOsdVisible: () => boolean
+        getState: () => { state: string }
+      }
+
+      // 1. Start playback -> OSD visible, then auto-hides after 4.5s
+      await player.play({ type: 'movie', id: 42 }, { title: 'Test Film' })
+      expect(player.getState().state).toBe('playing')
+      expect(player.isOsdVisible()).toBe(true)
+      vi.advanceTimersByTime(4600)
+      expect(player.isOsdVisible()).toBe(false)
+
+      // 2. Pause -> OSD appears and stays visible indefinitely while paused
+      player.togglePause()
+      expect(player.getState().state).toBe('paused')
+      expect(player.isOsdVisible()).toBe(true)
+      vi.advanceTimersByTime(15000)
+      expect(player.isOsdVisible()).toBe(true)
+
+      // 3. Resume -> OSD MUST auto-hide cleanly (~2.5s) instead of staying stuck!
+      player.togglePause()
+      expect(player.getState().state).toBe('playing')
+      expect(player.isOsdVisible()).toBe(true)
+      vi.advanceTimersByTime(2600)
+      expect(player.isOsdVisible()).toBe(false)
+
+      // 4. Mid-playback network error while PAUSED must NOT auto-resume playback in empty room
+      const listener = mockAvplay.setListener.mock.calls[0]?.[0] as {
+        oncurrentplaytime: (ms: number) => void
+        onerror: (errType: string) => void
+      }
+      listener.oncurrentplaytime(2000)
+      player.pause()
+      expect(player.getState().state).toBe('paused')
+      const playCallsBeforeDrop = mockAvplay.play.mock.calls.length
+      listener.onerror('PLAYER_ERROR_CONNECTION_FAILED')
+      expect(player.getState().state).toBe('paused')
+      expect(mockAvplay.play.mock.calls.length).toBe(playCallsBeforeDrop)
+
+      // Pressing resume after a drop while paused reconnects cleanly
+      player.resume()
+      expect(player.getState().state).toBe('playing')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('stops a paused Samsung TV playback from PC via stopRemoteActivity, ignores stale active polls, and releases the IPTV lock', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv2026-tizen-stop-'))
+    const lock = new ConnectionLock()
+    const acquireSpy = vi.fn(() => lock.acquire('playback'))
+    const releaseSpy = vi.fn((tok: Parameters<ConnectionLock['release']>[0]) => lock.release(tok))
+    const srv = new RemoteServer(dir, '127.0.0.1')
+    try {
+      srv.attach(
+        makeDeps({
+          getMasterConnectionId: () => 'default',
+          streamLock: {
+            current: () => lock.current(),
+            acquire: acquireSpy,
+            release: releaseSpy,
+            hasFreeSlot: () => !lock.isBusy()
+          }
+        })
+      )
+      await srv.configure({ enabled: true, port: 0 })
+      const initial = srv.getStatus()
+      const pinRes = await fetch(`${initial.baseUrl}/pair-pin`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pin: initial.pairingPin, bearer: true })
+      })
+      const { sessionToken } = (await pinRes.json()) as { sessionToken: string }
+      const bearer = `Bearer ${sessionToken}`
+
+      // 1. Samsung TV reports paused remote playback (sourceId=undefined via telemetry)
+      const poll1 = await fetch(`${initial.baseUrl}/api/tizen/poll`, {
+        method: 'POST',
+        headers: { Authorization: bearer, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          waitMs: 0,
+          player: {
+            active: true,
+            state: 'paused',
+            title: 'Ray Gunn (2026)',
+            live: false,
+            local: false,
+            positionSecs: 5146,
+            durationSecs: 7327
+          }
+        })
+      })
+      expect(poll1.status).toBe(200)
+      expect(srv.getStatus().activities).toHaveLength(1)
+      expect(srv.getStatus().activities[0]).toMatchObject({
+        device: 'samsung',
+        title: 'Ray Gunn (2026)',
+        state: 'paused'
+      })
+      expect(lock.isBusy()).toBe(true)
+      expect(releaseSpy).not.toHaveBeenCalled()
+
+      // 2. User clicks "⏹ Arrêter" on the PC RemoteActivityBar
+      const afterStop = srv.stopRemoteActivity('samsung')
+      expect(afterStop.activities).toHaveLength(0)
+      expect(lock.isBusy()).toBe(false)
+      expect(releaseSpy).toHaveBeenCalledTimes(1)
+
+      // 3. Stale in-flight telemetryOnly poll carrying active:true MUST NOT resurrect banner/lock
+      //    and MUST NOT consume the queued stop command!
+      const staleTelemetry = await fetch(`${initial.baseUrl}/api/tizen/poll`, {
+        method: 'POST',
+        headers: { Authorization: bearer, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          telemetryOnly: true,
+          player: {
+            active: true,
+            state: 'paused',
+            title: 'Ray Gunn (2026)',
+            live: false,
+            local: false,
+            positionSecs: 5146,
+            durationSecs: 7327
+          }
+        })
+      })
+      expect(staleTelemetry.status).toBe(200)
+      expect(srv.getStatus().activities).toHaveLength(0)
+      expect(lock.isBusy()).toBe(false)
+
+      // 4. Next real TV poll (even still carrying active:true before handling stop) receives stop
+      //    and still does NOT resurrect the banner or re-acquire the lock!
+      const poll2 = await fetch(`${initial.baseUrl}/api/tizen/poll`, {
+        method: 'POST',
+        headers: { Authorization: bearer, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          waitMs: 0,
+          player: {
+            active: true,
+            state: 'paused',
+            title: 'Ray Gunn (2026)',
+            live: false,
+            local: false,
+            positionSecs: 5146,
+            durationSecs: 7327
+          }
+        })
+      })
+      const p2 = (await poll2.json()) as { commands: Array<{ type: string; action?: string }> }
+      expect(p2.commands).toEqual([{ type: 'player', action: 'stop' }])
+      expect(srv.getStatus().activities).toHaveLength(0)
+      expect(lock.isBusy()).toBe(false)
+    } finally {
+      await srv.stop()
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
 })

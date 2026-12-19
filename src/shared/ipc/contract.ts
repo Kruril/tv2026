@@ -196,6 +196,7 @@ export interface IpcContract {
 
   // journal (lightweight app logs)
   [InvokeChannels.LOGS_GET]: { request: ListLogsRequest; response: LogEntry[] }
+  [InvokeChannels.LOGS_COPY]: { request: ListLogsRequest; response: { count: number } }
   [InvokeChannels.LOGS_CLEAR]: { request: void; response: { ok: true } }
   [InvokeChannels.LOGS_OPEN_FOLDER]: { request: void; response: { ok: true } }
   [InvokeChannels.LOGS_WRITE]: { request: WriteLogRequest; response: { ok: true } }
@@ -250,6 +251,10 @@ export interface IpcContract {
   // phone remote-control server
   [InvokeChannels.REMOTE_SERVER_STATUS]: { request: void; response: RemoteServerStatus }
   [InvokeChannels.REMOTE_SERVER_REGENERATE_TOKEN]: { request: void; response: RemoteServerStatus }
+  [InvokeChannels.REMOTE_SERVER_STOP_ACTIVITY]: {
+    request: { device: 'samsung' | 'phone' | 'all' }
+    response: RemoteServerStatus
+  }
 }
 
 /** Map of event channel -> payload pushed from main to renderer. */

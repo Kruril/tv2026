@@ -245,6 +245,8 @@ export interface RemindersApi {
 export interface LogsApi {
   /** Recent journal entries (newest kept when limit trims), optional level filter. */
   list(limit?: number, level?: LogLevel | 'all'): Promise<Result<LogEntry[]>>
+  /** Copy formatted journal entries to the OS clipboard via Electron's native clipboard. */
+  copy(limit?: number, level?: LogLevel | 'all'): Promise<Result<{ count: number }>>
   /** Clear the in-memory buffer + the on-disk file. */
   clear(): Promise<Result<{ ok: true }>>
   /** Reveal the on-disk log folder in the OS file manager. */
@@ -343,6 +345,8 @@ export interface RemoteServerApi {
   status(): Promise<Result<RemoteServerStatus>>
   /** Rotate the pairing secret, revoking every previously paired phone. */
   regenerateToken(): Promise<Result<RemoteServerStatus>>
+  /** Stop an active/paused remote playback (Samsung TV or phone) and release its IPTV lock. */
+  stopActivity(device: 'samsung' | 'phone' | 'all'): Promise<Result<RemoteServerStatus>>
   /** Live updates when the server starts/stops, clients connect, or token rotates. */
   onStatus(cb: (status: RemoteServerStatus) => void): Unsubscribe
   /** Navigation action sent from a paired phone's D-pad. */
