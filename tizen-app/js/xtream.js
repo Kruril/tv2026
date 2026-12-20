@@ -359,6 +359,129 @@
     return m2 ? m2[1] : null;
   }
 
+  // ---------------------------------------------------------------------------
+  // Langue / Sous-titres : portage ES2017 de src/shared/languages.ts (tags
+  // fournisseur dans le nom puis la catégorie). Garder les deux en phase.
+  // ---------------------------------------------------------------------------
+  var LANG_STRONG = {
+    VF: ['fr'], VFF: ['fr'], VFQ: ['fr'], VFI: ['fr'], VF2: ['fr'], TRUEFRENCH: ['fr'],
+    VO: ['vo'], VOST: ['vo', 'subs'], VOSTFR: ['vo', 'subs'], VOSTFRA: ['vo', 'subs'],
+    VOSTF: ['vo', 'subs'], STFR: ['vo', 'subs'], SUBFR: ['vo', 'subs'], SUBFRENCH: ['vo', 'subs'],
+    MULTI: ['multi'], MULTIAUDIO: ['multi'], MULTILANG: ['multi'], MULTIVF: ['multi']
+  };
+  var LANG_WEAK = { FR: 'fr', FRENCH: 'fr', EN: 'vo', ENG: 'vo', ENGLISH: 'vo', US: 'vo', UK: 'vo' };
+  var LANG_WEAK_BRACKET_ONLY = { US: true, UK: true };
+  var LANG_OPENERS = '[({|/+';
+  var LANG_CLOSERS = '])}|/+';
+  var LANG_YEAR = /^(19|20)\d{2}$/;
+  var LANG_WORD = /[0-9A-Za-z\u00AA\u00B5\u00BA\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u024F\u0370-\u03FF\u0400-\u04FF]+/g;
+
+  function langTokenize(str) {
+    var out = [];
+    var m;
+    LANG_WORD.lastIndex = 0;
+    while ((m = LANG_WORD.exec(str)) !== null) {
+      out.push({ text: m[0], upper: m[0].toUpperCase(), start: m.index, end: m.index + m[0].length });
+    }
+    return out;
+  }
+
+  function langCharBefore(str, i) {
+    var j = i - 1;
+    while (j >= 0 && str[j] === ' ') j--;
+    return j >= 0 ? str[j] : '';
+  }
+
+  function langCharAfter(str, i) {
+    var j = i;
+    while (j < str.length && str[j] === ' ') j++;
+    return j < str.length ? str[j] : '';
+  }
+
+  function langResolve(sig) {
+    var subFr = Boolean(sig.subs);
+    if (sig.multi || (sig.fr && sig.vo)) return { audio: 'multi', subFr: subFr };
+    if (sig.fr) return { audio: 'fr', subFr: subFr };
+    if (sig.vo) return { audio: 'vo', subFr: subFr };
+    return { audio: null, subFr: subFr };
+  }
+
+  function langParseDetailed(name) {
+    var str = name == null ? '' : String(name);
+    var tokens = langTokenize(str);
+    var strong = {};
+    var weak = {};
+    var allCaps = str === str.toUpperCase();
+    var seenYear = false;
+    for (var i = 0; i < tokens.length; i++) {
+      var t = tokens[i];
+      var next = tokens[i + 1];
+      if (t.upper === 'VERSION' && next) {
+        if (/^FRAN[CÇ]AISE$/.test(next.upper)) strong.fr = true;
+        else if (next.upper === 'ORIGINALE') strong.vo = true;
+      }
+      if (t.upper === 'DUAL' && next && next.upper === 'AUDIO') strong.multi = true;
+      var st = Object.prototype.hasOwnProperty.call(LANG_STRONG, t.upper) ? LANG_STRONG[t.upper] : null;
+      if (st) st.forEach(function (sg) { strong[sg] = true; });
+      var wk = Object.prototype.hasOwnProperty.call(LANG_WEAK, t.upper) ? LANG_WEAK[t.upper] : null;
+      if (wk) {
+        var before = langCharBefore(str, t.start);
+        var after = langCharAfter(str, t.end);
+        var bracketed = before !== '' && LANG_OPENERS.indexOf(before) >= 0 && after !== '' && LANG_CLOSERS.indexOf(after) >= 0;
+        var prefix = i === 0 && after !== '' && '-|:].'.indexOf(after) >= 0;
+        var bracketOnly = Boolean(LANG_WEAK_BRACKET_ONLY[t.upper]);
+        var afterYear = !bracketOnly && seenYear;
+        var lastCaps = !bracketOnly && i === tokens.length - 1 && i > 0 && t.text === t.upper && !allCaps;
+        if (bracketed || prefix || afterYear || lastCaps) weak[wk] = true;
+      }
+      if (LANG_YEAR.test(t.text) && i > 0) seenYear = true;
+    }
+    var strongTags = langResolve(strong);
+    if (strongTags.audio || strongTags.subFr) {
+      return { tags: { audio: strongTags.audio || 'vo', subFr: strongTags.subFr }, strength: 2 };
+    }
+    var weakTags = langResolve(weak);
+    if (weakTags.audio) return { tags: weakTags, strength: 1 };
+    return { tags: { audio: null, subFr: false }, strength: 0 };
+  }
+
+  function languageTagsFor(name, categoryName, categoryParsed) {
+    var n = langParseDetailed(name);
+    if (n.strength === 2) return n.tags;
+    var c = categoryParsed || langParseDetailed(categoryName);
+    if (c.strength === 2) return c.tags;
+    if (n.strength === 1) return n.tags;
+    return c.tags;
+  }
+
+  function languageBadgeLabel(tags) {
+    if (tags.audio === 'multi') return 'MULTI';
+    if (tags.audio === 'fr') return 'VF';
+    if (tags.audio === 'vo') return tags.subFr ? 'VOSTFR' : 'VO';
+    return tags.subFr ? 'ST FR' : null;
+  }
+
+  // catLang: langParseDetailed(categoryName) computed once per category id,
+  // so a catalogue of thousands of streams does not re-parse the same
+  // category name for every item.
+  function withLang(item, catLang) {
+    var tags = languageTagsFor(item.title, item.categoryName, catLang && catLang[item.categoryId]);
+    item.langAudio = tags.audio;
+    item.subFr = tags.subFr;
+    item.lang = languageBadgeLabel(tags);
+    return item;
+  }
+
+  // « VF » et « VO » gardent aussi les MULTI ; « Multi » seulement les MULTI.
+  function matchesLang(item, audio, subFr) {
+    if (audio) {
+      var ok = item.langAudio === audio || (audio !== 'multi' && item.langAudio === 'multi');
+      if (!ok) return false;
+    }
+    if (subFr && !item.subFr) return false;
+    return true;
+  }
+
   async function ensureKindLoaded(cfg, kind) {
     if (kind === 'movie' && cache.movies && cache.moviesCats) return;
     if (kind === 'series' && cache.series && cache.seriesCats) return;
@@ -367,20 +490,24 @@
 
     var loadPromise = (async function () {
       if (kind === 'movie') {
-        var mRes = await Promise.all([
-          callXtream(cfg, 'get_vod_categories', null, 20000),
-          callXtream(cfg, 'get_vod_streams', null, 45000)
-        ]);
+        // One request at a time: low-end TVs (Samsung TU7000) run out of
+        // memory or hit HTTP 429 when the big catalogues load in parallel.
+        var mCatsRaw = await callXtream(cfg, 'get_vod_categories', null, 20000);
         var mCatMap = {};
-        cache.moviesCats = (Array.isArray(mRes[0]) ? mRes[0] : []).map(function (c) {
+        var mCatLang = {};
+        var mCats = (Array.isArray(mCatsRaw) ? mCatsRaw : []).map(function (c) {
           var cid = String(c.category_id || '');
           var cname = String(c.category_name || 'Sans catégorie');
           mCatMap[cid] = cname;
+          mCatLang[cid] = langParseDetailed(cname);
           return { id: cid, name: cname };
         });
-        cache.movies = (Array.isArray(mRes[1]) ? mRes[1] : []).map(function (s) {
+        mCatsRaw = null;
+        var mStreams = await callXtream(cfg, 'get_vod_streams', null, 45000);
+        cache.moviesCats = mCats;
+        cache.movies = (Array.isArray(mStreams) ? mStreams : []).map(function (s) {
           var cid = String(s.category_id || '');
-          return {
+          return withLang({
             id: toNum(s.stream_id),
             title: String(s.name || 'Film'),
             image: sanitizeImgUrl(s.stream_icon, cfg),
@@ -390,29 +517,31 @@
             year: extractYear(s.name, s.year),
             containerExtension: sanitizeExt(s.container_extension),
             local: false
-          };
+          }, mCatLang);
         });
         return;
       }
 
       if (kind === 'series') {
-        var sRes = await Promise.all([
-          callXtream(cfg, 'get_series_categories', null, 20000),
-          callXtream(cfg, 'get_series', null, 45000)
-        ]);
+        var sCatsRaw = await callXtream(cfg, 'get_series_categories', null, 20000);
         var sCatMap = {};
-        cache.seriesCats = (Array.isArray(sRes[0]) ? sRes[0] : []).map(function (c) {
+        var sCatLang = {};
+        var sCats = (Array.isArray(sCatsRaw) ? sCatsRaw : []).map(function (c) {
           var cid = String(c.category_id || '');
           var cname = String(c.category_name || 'Sans catégorie');
           sCatMap[cid] = cname;
+          sCatLang[cid] = langParseDetailed(cname);
           return { id: cid, name: cname };
         });
-        cache.series = (Array.isArray(sRes[1]) ? sRes[1] : []).map(function (s) {
+        sCatsRaw = null;
+        var sList = await callXtream(cfg, 'get_series', null, 45000);
+        cache.seriesCats = sCats;
+        cache.series = (Array.isArray(sList) ? sList : []).map(function (s) {
           var sid = toNum(s.series_id);
           var cid = String(s.category_id || '');
           var safeCover = sanitizeImgUrl(s.cover, cfg);
           if (safeCover) cache.seriesCoverById[sid] = safeCover;
-          return {
+          return withLang({
             id: sid,
             title: String(s.name || 'Série'),
             image: safeCover,
@@ -423,23 +552,23 @@
             plot: s.plot || null,
             genre: s.genre || null,
             local: false
-          };
+          }, sCatLang);
         });
         return;
       }
 
-      var lRes = await Promise.all([
-        callXtream(cfg, 'get_live_categories', null, 20000),
-        callXtream(cfg, 'get_live_streams', null, 45000)
-      ]);
+      var lCatsRaw = await callXtream(cfg, 'get_live_categories', null, 20000);
       var lCatMap = {};
-      cache.liveCats = (Array.isArray(lRes[0]) ? lRes[0] : []).map(function (c) {
+      var lCats = (Array.isArray(lCatsRaw) ? lCatsRaw : []).map(function (c) {
         var cid = String(c.category_id || '');
         var cname = String(c.category_name || 'Sans catégorie');
         lCatMap[cid] = cname;
         return { id: cid, name: cname };
       });
-      cache.live = (Array.isArray(lRes[1]) ? lRes[1] : []).map(function (ch) {
+      lCatsRaw = null;
+      var lStreams = await callXtream(cfg, 'get_live_streams', null, 45000);
+      cache.liveCats = lCats;
+      cache.live = (Array.isArray(lStreams) ? lStreams : []).map(function (ch) {
         var cid = String(ch.category_id || '');
         return {
           id: toNum(ch.stream_id),
@@ -497,6 +626,11 @@
     var filtered = catId
       ? all.filter(function (it) { return it.categoryId === catId; })
       : all.slice();
+    var audio = qs.audio === 'fr' || qs.audio === 'vo' || qs.audio === 'multi' ? qs.audio : '';
+    var subFr = qs.subFr === '1';
+    if (kind !== 'live' && (audio || subFr)) {
+      filtered = filtered.filter(function (it) { return matchesLang(it, audio, subFr); });
+    }
 
     if (sortBy === 'name') {
       filtered.sort(function (a, b) {
@@ -609,25 +743,28 @@
     };
   }
 
-  async function handleSearch(cfg, q) {
+  async function handleSearch(cfg, q, audio, subFr) {
     var needle = String(q || '').trim().toLowerCase();
+    var langOn = Boolean(audio || subFr);
     if (!needle) return { movies: [], series: [], live: [] };
     // Load sequentially to avoid spiking RAM / hitting provider rate limits on TU7000 TVs
     try { await ensureKindLoaded(cfg, 'movie'); } catch (_e1) {}
     try { await ensureKindLoaded(cfg, 'series'); } catch (_e2) {}
     try { await ensureKindLoaded(cfg, 'live'); } catch (_e3) {}
-    var match = function (list) {
+    var match = function (list, withLang) {
       if (!Array.isArray(list)) return [];
       var out = [];
       for (var i = 0; i < list.length && out.length < 30; i++) {
-        if (String(list[i].title || '').toLowerCase().indexOf(needle) !== -1) out.push(list[i]);
+        if (String(list[i].title || '').toLowerCase().indexOf(needle) === -1) continue;
+        if (withLang && langOn && !matchesLang(list[i], audio, subFr)) continue;
+        out.push(list[i]);
       }
       return out;
     };
     return {
-      movies: match(cache.movies),
-      series: match(cache.series),
-      live: match(cache.live)
+      movies: match(cache.movies, true),
+      series: match(cache.series, true),
+      live: match(cache.live, false)
     };
   }
 
@@ -761,7 +898,7 @@
   async function handleApi(method, path, body) {
     var cfg = loadConfig();
     if (!cfg) {
-      var err = new Error('Mode autonome non configuré.');
+      var err = new Error('Connexion TV non configurée.');
       err.code = 401;
       throw err;
     }
@@ -791,7 +928,8 @@
       return handleSeriesDetail(cfg, Number(qs.id));
     }
     if (method === 'GET' && basePath === '/api/search') {
-      return handleSearch(cfg, qs.q || '');
+      var sAudio = qs.audio === 'fr' || qs.audio === 'vo' || qs.audio === 'multi' ? qs.audio : '';
+      return handleSearch(cfg, qs.q || '', sAudio, qs.subFr === '1');
     }
     if (method === 'POST' && basePath === '/api/favorite') {
       return handleFavoriteToggle(cfg, body || {});
@@ -808,7 +946,7 @@
     if (method === 'POST' && (basePath === '/api/hls/start' || basePath === '/api/hls/stop')) {
       throw new Error('Conversion audio/vidéo indisponible quand le PC est éteint.');
     }
-    throw new Error('Action non supportée en mode autonome.');
+    throw new Error('Action non disponible en mode TV.');
   }
 
   async function importEncryptedFromPc(box, otaKey) {
@@ -868,6 +1006,7 @@
     clearConfig: clearConfig,
     clearCache: clearCache,
     testAndSave: testAndSave,
-    handleApi: handleApi
+    handleApi: handleApi,
+    languageTagsFor: languageTagsFor
   };
 })();
