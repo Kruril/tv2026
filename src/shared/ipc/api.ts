@@ -11,11 +11,7 @@
 import type { MpvRemoteKey } from '../mpvRemoteKey'
 import type { Result } from '../types/common'
 import type { LibraryListing, LibraryRefreshResult } from '../types/library'
-import type {
-  RemoteNavEvent,
-  RemoteSearchEvent,
-  RemoteServerStatus
-} from '../types/remoteServer'
+import type { RemoteNavEvent, RemoteSearchEvent, RemoteServerStatus } from '../types/remoteServer'
 import type { Page } from '../types/common'
 import type {
   AppInfo,
@@ -62,6 +58,7 @@ import type {
 } from '../types/live'
 import type { AddFavoriteRequest, FavoriteItem, FavoriteKind } from '../types/favorites'
 import type { ProgressKind, SetWatchedRequest, WatchProgress } from '../types/progress'
+import type { ForYouRequest, RecoItem, RecoKind, SimilarRequest } from '../types/recommendations'
 import type { LogEntry, LogLevel } from '../types/logs'
 import type {
   AddReminderRequest,
@@ -221,6 +218,17 @@ export interface ProgressApi {
   onChanged(cb: () => void): Unsubscribe
 }
 
+export interface RecoApi {
+  /** « Recommandé pour toi » — computed locally from history, favorites and catalogue. */
+  forYou(req?: ForYouRequest): Promise<Result<RecoItem[]>>
+  /** « Si tu aimes… » for a movie or a series. */
+  similar(req: SimilarRequest): Promise<Result<RecoItem[]>>
+  /** « Pas intéressé »: never suggest this title again. */
+  dismiss(kind: RecoKind, itemId: number, sourceId?: string): Promise<Result<{ ok: true }>>
+  /** Forget every « Pas intéressé ». */
+  resetDismissed(): Promise<Result<{ cleared: number }>>
+}
+
 export interface RemindersApi {
   /** All reminders/recordings, newest start first. */
   list(): Promise<Result<Reminder[]>>
@@ -302,6 +310,8 @@ export interface LibraryApi {
   refresh(): Promise<Result<LibraryRefreshResult>>
   /** Send one entry's file to the Recycle Bin (never deleted for good). */
   remove(id: number): Promise<Result<void>>
+  /** Rows changed in the background (audio / subtitle tracks read from the files). */
+  onChanged(cb: () => void): Unsubscribe
 }
 
 export interface PlayerApi {
@@ -370,6 +380,7 @@ export interface RendererApi {
   live: LiveApi
   favorites: FavoritesApi
   progress: ProgressApi
+  reco: RecoApi
   reminders: RemindersApi
   logs: LogsApi
   downloads: DownloadsApi

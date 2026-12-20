@@ -32,10 +32,17 @@ import {
   setVideoRelay
 } from './lib/remote/RemoteRuntime'
 import { backStack } from './lib/remote/backStack'
-import { FocusZone, ScreenActiveContext, useBackHandler, useReturnFocus } from './lib/remote/focus'
+import {
+  FocusZone,
+  ScreenActiveContext,
+  noteScreenFallbackFocus,
+  useBackHandler,
+  useReturnFocus
+} from './lib/remote/focus'
 import { Button, LoadingState } from './components/ui'
 import { SearchScreen, type SearchTarget } from './features/search/SearchScreen'
 import { CatalogScreen } from './features/catalog/CatalogScreen'
+import { HomeScreen } from './features/home/HomeScreen'
 import { SeriesScreen } from './features/series/SeriesScreen'
 import { SeriesDetail } from './features/series/SeriesDetail'
 import { LiveScreen } from './features/live/LiveScreen'
@@ -48,6 +55,9 @@ import { ConflictDialog } from './features/reminders/ConflictDialog'
 import { ReminderPrompt } from './features/reminders/ReminderPrompt'
 import { MovieDetail } from './features/movie/MovieDetail'
 import { PlayerView, type PlayerNeighbor } from './features/player/PlayerView'
+
+/** Screens whose main list takes the selection once loaded (useFocusWhenReady). */
+const GRID_ROUTES: ReadonlySet<Route> = new Set<Route>(['catalog', 'series', 'live', 'library'])
 
 /** Minutes added to a catch-up, after the programme's announced end. */
 const ARCHIVE_PAD_MIN = 5
@@ -73,7 +83,7 @@ export function App(): ReactElement {
 }
 
 function AppShell(): ReactElement {
-  const [route, setRoute] = useState<Route>('catalog')
+  const [route, setRoute] = useState<Route>('home')
   const [creds, setCreds] = useState<CredentialsStatus | null>(null)
   const [credsLoaded, setCredsLoaded] = useState(false)
   const [selected, setSelected] = useState<VodStream | null>(null)
@@ -100,14 +110,25 @@ function AppShell(): ReactElement {
 
   // Browsing screens stay mounted (hidden) once visited, so category, scroll
   // and selection are still there when coming back (remote-control memory).
-  const [visited, setVisited] = useState<ReadonlySet<Route>>(() => new Set<Route>(['catalog']))
+  const [visited, setVisited] = useState<ReadonlySet<Route>>(() => new Set<Route>(['home']))
+  const visitedRef = useRef(visited)
+  visitedRef.current = visited
   useEffect(() => {
     setVisited((v) => (v.has(route) ? v : new Set(v).add(route)))
     // The newly shown screen takes the selection (its zone restores its last
     // child) — unless it has nothing selectable yet (empty, or still loading):
     // the selection then stays on the menu, → enters the screen later.
-    const target = pendingFocus.current ?? `screen-${route}`
+    const pendingTarget = pendingFocus.current
+    const target = pendingTarget ?? `screen-${route}`
     pendingFocus.current = null
+    // First visit of a list screen: its grid is still loading. Leave the
+    // selection on the menu (landing on the first focusable — the categories
+    // filter — would also make that column remember it); the grid takes the
+    // selection when ready, unless the user moved meanwhile.
+    if (pendingTarget === null && GRID_ROUTES.has(route) && !visitedRef.current.has(route)) {
+      noteScreenFallbackFocus(`screen-${route}`)
+      return
+    }
     const zone = document.querySelector(`[data-focus-zone="screen-${route}"]`)
     if (zone?.querySelector('[data-remote]')) setFocus(target)
   }, [route])
@@ -569,9 +590,7 @@ function AppShell(): ReactElement {
     try {
       const configured = connections.filter((c) => c.configured)
       const targets =
-        configured.length > 0
-          ? configured
-          : [{ id: undefined as string | undefined, name: '' }]
+        configured.length > 0 ? configured : [{ id: undefined as string | undefined, name: '' }]
       const done: string[] = []
       const failed: string[] = []
       for (const target of targets) {
@@ -646,87 +665,100 @@ function AppShell(): ReactElement {
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <RemoteActivityBar />
           <main className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
-          {(route === 'search' || visited.has('search')) && (
-            <ScreenSlot id="search" active={route === 'search'}>
-              <SearchScreen
-                query={globalQuery}
-                onQueryChange={setGlobalQuery}
-                onSelectMovie={setSelected}
-                onSelectSeries={setSelectedSeries}
-                onPlayChannel={handlePlayChannel}
-                onPlayArchive={handlePlayArchive}
-                onSeeAll={seeAll}
-              />
-            </ScreenSlot>
-          )}
-          {(route === 'catalog' || visited.has('catalog')) && (
-            <ScreenSlot id="catalog" active={route === 'catalog'}>
-              <CatalogScreen
-                key={`${catalogEpoch}:${seedFor('catalog')}`}
-                initialQuery={seedFor('catalog')}
-                onSelectMovie={setSelected}
-                onResume={handleResume}
-                onGoToSettings={() => setRoute('settings')}
-              />
-            </ScreenSlot>
-          )}
-          {(route === 'series' || visited.has('series')) && (
-            <ScreenSlot id="series" active={route === 'series'}>
-              <SeriesScreen
-                key={`${catalogEpoch}:${seedFor('series')}`}
-                initialQuery={seedFor('series')}
-                onSelectSeries={setSelectedSeries}
-                onResume={handleResume}
-                onGoToSettings={() => setRoute('settings')}
-              />
-            </ScreenSlot>
-          )}
-          {(route === 'live' || visited.has('live')) && (
-            <ScreenSlot id="live" active={route === 'live'}>
-              <LiveScreen
-                key={`${catalogEpoch}:${seedFor('live')}`}
-                initialQuery={seedFor('live')}
-                onPlayChannel={handlePlayChannel}
-                onPlayArchive={handlePlayArchive}
-                onGoToSettings={() => setRoute('settings')}
-              />
-            </ScreenSlot>
-          )}
-          {route === 'library' && (
-            <ScreenSlot id="library" active>
-              <LibraryScreen
-                onPlay={playLibraryItem}
-                onOpenMovie={setSelected}
-                onGoToCatalog={() => navigate('catalog')}
-              />
-            </ScreenSlot>
-          )}
-          {route === 'scheduled' && (
-            <ScreenSlot id="scheduled" active>
-              <ScheduledScreen />
-            </ScreenSlot>
-          )}
-          {route === 'downloads' && (
-            <ScreenSlot id="downloads" active>
-              <DownloadsScreen onOpenMovie={setSelected} onOpenSeries={setSelectedSeries} />
-            </ScreenSlot>
-          )}
-          {route === 'settings' && (
-            <ScreenSlot id="settings" active>
-              <SettingsScreen
-                onCatalogRefreshed={() => {
-                  refreshCreds()
-                  // Kept-alive screens hold the old data: remount them.
-                  setCatalogEpoch((n) => n + 1)
-                }}
-                onSourceChanged={(catalogCleared) => {
-                  refreshCreds()
-                  void reloadConnections()
-                  if (catalogCleared) setCatalogEpoch((n) => n + 1)
-                }}
-              />
-            </ScreenSlot>
-          )}
+            {(route === 'home' || visited.has('home')) && (
+              <ScreenSlot id="home" active={route === 'home'}>
+                <HomeScreen
+                  // A catalogue refresh remounts it, like the other kept-alive screens.
+                  key={catalogEpoch}
+                  onResume={handleResume}
+                  onOpenMovie={setSelected}
+                  onOpenSeries={setSelectedSeries}
+                  onPlayChannel={handlePlayChannel}
+                  onSeeLive={() => navigate('live')}
+                />
+              </ScreenSlot>
+            )}
+            {(route === 'search' || visited.has('search')) && (
+              <ScreenSlot id="search" active={route === 'search'}>
+                <SearchScreen
+                  query={globalQuery}
+                  onQueryChange={setGlobalQuery}
+                  onSelectMovie={setSelected}
+                  onSelectSeries={setSelectedSeries}
+                  onPlayChannel={handlePlayChannel}
+                  onPlayArchive={handlePlayArchive}
+                  onSeeAll={seeAll}
+                />
+              </ScreenSlot>
+            )}
+            {(route === 'catalog' || visited.has('catalog')) && (
+              <ScreenSlot id="catalog" active={route === 'catalog'}>
+                <CatalogScreen
+                  key={`${catalogEpoch}:${seedFor('catalog')}`}
+                  initialQuery={seedFor('catalog')}
+                  onSelectMovie={setSelected}
+                  onResume={handleResume}
+                  onGoToSettings={() => setRoute('settings')}
+                />
+              </ScreenSlot>
+            )}
+            {(route === 'series' || visited.has('series')) && (
+              <ScreenSlot id="series" active={route === 'series'}>
+                <SeriesScreen
+                  key={`${catalogEpoch}:${seedFor('series')}`}
+                  initialQuery={seedFor('series')}
+                  onSelectSeries={setSelectedSeries}
+                  onResume={handleResume}
+                  onGoToSettings={() => setRoute('settings')}
+                />
+              </ScreenSlot>
+            )}
+            {(route === 'live' || visited.has('live')) && (
+              <ScreenSlot id="live" active={route === 'live'}>
+                <LiveScreen
+                  key={`${catalogEpoch}:${seedFor('live')}`}
+                  initialQuery={seedFor('live')}
+                  onPlayChannel={handlePlayChannel}
+                  onPlayArchive={handlePlayArchive}
+                  onGoToSettings={() => setRoute('settings')}
+                />
+              </ScreenSlot>
+            )}
+            {route === 'library' && (
+              <ScreenSlot id="library" active>
+                <LibraryScreen
+                  onPlay={playLibraryItem}
+                  onOpenMovie={setSelected}
+                  onGoToCatalog={() => navigate('catalog')}
+                />
+              </ScreenSlot>
+            )}
+            {route === 'scheduled' && (
+              <ScreenSlot id="scheduled" active>
+                <ScheduledScreen />
+              </ScreenSlot>
+            )}
+            {route === 'downloads' && (
+              <ScreenSlot id="downloads" active>
+                <DownloadsScreen onOpenMovie={setSelected} onOpenSeries={setSelectedSeries} />
+              </ScreenSlot>
+            )}
+            {route === 'settings' && (
+              <ScreenSlot id="settings" active>
+                <SettingsScreen
+                  onCatalogRefreshed={() => {
+                    refreshCreds()
+                    // Kept-alive screens hold the old data: remount them.
+                    setCatalogEpoch((n) => n + 1)
+                  }}
+                  onSourceChanged={(catalogCleared) => {
+                    refreshCreds()
+                    void reloadConnections()
+                    if (catalogCleared) setCatalogEpoch((n) => n + 1)
+                  }}
+                />
+              </ScreenSlot>
+            )}
           </main>
         </div>
       </div>
@@ -759,7 +791,15 @@ function AppShell(): ReactElement {
       <ReminderPrompt onWatch={(r) => openReminderChannel(r.streamId, r.channelName)} />
 
       {selected && (
-        <MovieDetail stream={selected} onClose={() => setSelected(null)} onPlay={handlePlay} />
+        <MovieDetail
+          // A movie opened from « Si tu aimes… » is a new page: fresh state,
+          // scrolled to the top, no answer of the previous movie applied.
+          key={`${selected.sourceId ?? 'default'}:${selected.streamId}`}
+          stream={selected}
+          onClose={() => setSelected(null)}
+          onPlay={handlePlay}
+          onOpenMovie={setSelected}
+        />
       )}
 
       {selectedSeries && (

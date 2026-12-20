@@ -5,7 +5,8 @@
  * « Supprimer » sends a file to the Recycle Bin after two confirmations.
  */
 import { useCallback, useEffect, useMemo, useState, type ReactElement } from 'react'
-import type { LibraryItem, LibraryListing, VodStream } from '@shared/index'
+import type { LangFilter, LibraryItem, LibraryListing, VodStream } from '@shared/index'
+import { matchesLangFilter } from '@shared/index'
 import { displayName } from '@shared/displayName'
 import { api, describeError, unwrap } from '../../lib/ipc'
 import { useToast } from '../../lib/toast'
@@ -31,6 +32,10 @@ import { WatchProgressBar } from '../progress/ProgressBar'
 import { episodeWatch, seriesWatchSummary, type WatchState } from './libraryWatch'
 import { LibraryEpisodes } from './LibraryEpisodes'
 import { ConfirmDelete } from './ConfirmDelete'
+import { PlaybackPauseBanner } from '../downloads/PlaybackPauseBanner'
+import { LangFilterChips } from '../catalog/BrowseHeader'
+import { LanguageBadge } from '../../components/LanguageBadge'
+import { TracksLine } from '../movie/quality'
 
 type Tab = 'movie' | 'series' | 'recording' | 'file'
 
@@ -118,6 +123,7 @@ export function LibraryScreen({
   const [activeIndex, setActiveIndex] = useState(0)
   const [openSeries, setOpenSeries] = useState<string | null>(null)
   const [confirm, setConfirm] = useState<LibraryItem | null>(null)
+  const [lang, setLang] = useState<LangFilter>({ audio: null, subFr: false })
 
   const load = useCallback(async () => {
     try {
@@ -128,15 +134,29 @@ export function LibraryScreen({
     }
   }, [])
 
-  // On arrival, and whenever a download finishes (it lands here).
+  // On arrival, whenever a download finishes (it lands here) and when the
+  // tracks of a file were read in the background (languages, badges).
   useEffect(() => {
     void load()
-    return api().downloads.onState((e) => {
+    const offDownloads = api().downloads.onState((e) => {
       if (e.status === 'completed') void load()
     })
+    const offLibrary = api().library.onChanged(() => void load())
+    return () => {
+      offDownloads()
+      offLibrary()
+    }
   }, [load])
 
-  const items = useMemo(() => listing?.items ?? [], [listing])
+  const allItems = useMemo(() => listing?.items ?? [], [listing])
+  // Langue / Sous-titres: the tracks read from the file, else the title tags.
+  const items = useMemo(
+    () =>
+      allItems.filter((it) =>
+        matchesLangFilter({ audio: it.langAudio ?? null, subFr: Boolean(it.subFr) }, lang)
+      ),
+    [allItems, lang]
+  )
   const counts = useMemo(() => {
     const c: Record<Tab, number> = { movie: 0, series: 0, recording: 0, file: 0 }
     c.series = buildCards(items, 'series').length
@@ -227,12 +247,12 @@ export function LibraryScreen({
   }
 
   return (
-    <div className="flex h-full flex-col overflow-y-auto px-6 py-5">
-      <header className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-white">Bibliothèque</h1>
+    <div className="flex h-full flex-col overflow-y-auto px-8 py-7">
+      <header className="mb-6 flex flex-wrap items-end justify-between gap-4">
+        <div className="flex flex-col gap-1.5">
+          <h1 className="text-4xl font-extrabold leading-none text-white">Bibliothèque</h1>
           {listing && (
-            <p className="mt-1 text-sm text-gray-500">
+            <p className="text-sm text-gray-400">
               {listing.freeBytes != null && `${formatBytes(listing.freeBytes)} libres · `}
               {formatBytes(listing.usedBytes)} dans la bibliothèque
             </p>
@@ -245,6 +265,8 @@ export function LibraryScreen({
           </Button>
         </FocusZone>
       </header>
+
+      <PlaybackPauseBanner className="mb-6" />
 
       {listing?.folderMissing && (
         <div className="mb-4 rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-2 text-sm text-amber-200">
@@ -265,7 +287,7 @@ export function LibraryScreen({
         <ErrorState message={error} onRetry={() => void load()} />
       ) : !listing ? (
         <LoadingState />
-      ) : items.length === 0 ? (
+      ) : allItems.length === 0 ? (
         <EmptyState
           icon={<IconLibrary size={36} />}
           title="Bibliothèque vide"
@@ -284,20 +306,36 @@ export function LibraryScreen({
                   setTab(t)
                   setActiveIndex(0)
                 }}
+                aria-pressed={tab === t}
                 className={cn(
-                  'rounded-full px-4 py-1.5 text-sm transition-colors',
+                  'min-h-[38px] rounded-full border px-3.5 text-[13px] font-medium transition-colors',
                   tab === t
-                    ? 'bg-accent/20 font-medium text-accent-hover'
-                    : 'text-gray-400 hover:bg-white/[0.06] hover:text-white'
+                    ? 'border-gray-100 bg-gray-100 text-gray-950'
+                    : 'border-gray-700 text-gray-300 hover:border-gray-500 hover:text-gray-100'
                 )}
               >
-                {TAB_LABEL[t]} <span className="text-gray-600">{counts[t]}</span>
+                {TAB_LABEL[t]}{' '}
+                <span className={tab === t ? 'text-gray-600' : 'text-gray-500'}>{counts[t]}</span>
               </FocusButton>
             ))}
           </FocusZone>
+          <FocusZone focusKey="library-filters" className="mb-4">
+            <LangFilterChips
+              value={lang}
+              onChange={(next) => {
+                setLang(next)
+                setActiveIndex(0)
+              }}
+              focusKeyPrefix="library"
+            />
+          </FocusZone>
 
           {cards.length === 0 ? (
-            <p className="py-10 text-center text-sm text-gray-500">Rien ici pour l’instant.</p>
+            <p className="py-10 text-center text-sm text-gray-500">
+              {lang.audio || lang.subFr
+                ? 'Aucun fichier pour ces filtres. Les fichiers sans indication de langue n’apparaissent que dans « Toutes ».'
+                : 'Rien ici pour l’instant.'}
+            </p>
           ) : (
             <CardGrid
               key={tab}
@@ -314,10 +352,10 @@ export function LibraryScreen({
                     onMouseDown={onPointerSelect}
                     data-remote-focus={isActive}
                     data-remote=""
-                    className="remote-card flex w-full min-w-0 flex-col rounded-lg text-left focus-visible:outline-none"
+                    className="remote-card flex w-full min-w-0 flex-col rounded-xl text-left focus-visible:outline-none"
                     title={card.title}
                   >
-                    <div className="relative aspect-[2/3] w-full overflow-hidden rounded-lg shadow-poster ring-1 ring-white/5 transition-all duration-200 group-hover:ring-accent/40">
+                    <div className="relative aspect-[2/3] w-full overflow-hidden rounded-xl shadow-poster ring-1 ring-white/5 transition-all duration-200 group-hover:ring-accent/40">
                       <Poster src={card.image} alt={card.title} className="h-full w-full" />
                       {card.item?.kind === 'movie' && card.item.streamId != null && (
                         <WatchProgressBar
@@ -325,11 +363,19 @@ export function LibraryScreen({
                           className="pointer-events-none absolute inset-x-0 bottom-0 rounded-none bg-black/60"
                         />
                       )}
+                      {card.item && (
+                        <LanguageBadge
+                          audio={card.item.langAudio}
+                          subFr={card.item.subFr}
+                          probed={card.item.tracks != null}
+                          className="pointer-events-none absolute left-1.5 top-1.5"
+                        />
+                      )}
                       {!card.item && (
                         <span
                           className={cn(
                             'pointer-events-none absolute left-1.5 top-1.5 rounded-md px-1.5 py-0.5 text-xs font-semibold shadow',
-                            card.left > 0 ? 'bg-accent text-white' : 'bg-black/70 text-gray-300'
+                            card.left > 0 ? 'bg-accent text-accent-fg' : 'bg-black/70 text-gray-300'
                           )}
                         >
                           {card.left > 0 ? `${card.left} à voir` : '✓ Vu'}
@@ -359,9 +405,19 @@ export function LibraryScreen({
           {active && (
             <FocusZone
               focusKey="library-actions"
-              className="library-actions mt-5 flex flex-wrap items-center gap-2 border-t border-white/10 pt-4"
+              className="library-actions mt-5 flex flex-wrap items-center gap-2 border-t border-gray-800 pt-4"
             >
-              <span className="mr-2 min-w-0 truncate text-sm text-gray-400">{active.title}</span>
+              <div className="mr-2 flex min-w-0 flex-col">
+                <span className="truncate text-sm text-gray-400">{active.title}</span>
+                {active.item?.tracks && (
+                  <TracksLine
+                    tracks={active.item.tracks}
+                    fromLocalFile
+                    small
+                    className="truncate"
+                  />
+                )}
+              </div>
               {active.item ? (
                 <>
                   <Button
