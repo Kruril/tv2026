@@ -45,6 +45,8 @@ import {
   type RemoteNavAction,
   type RemotePlaybackActivity,
   type RemoteServerStatus,
+  type SendFeedbackRequest,
+  type SendFeedbackResponse,
   type SeriesCategory,
   type SeriesInfo,
   type SeriesStream,
@@ -96,6 +98,10 @@ const MEDIA_ACTIVITY_VOD_GRACE_MS = 15_000
 const MEDIA_ACTIVITY_LIVE_GRACE_MS = 2_000
 const TV_BUSY_MSG =
   'La TV utilise déjà la connexion IPTV. Arrêtez la lecture sur la TV ou téléchargez le contenu (⬇) pour regarder à deux en même temps.'
+const TIZEN_BUSY_MSG =
+  'La TV Samsung utilise déjà cette connexion IPTV. Arrêtez la lecture sur la TV, téléchargez la vidéo (⬇) ou utilisez votre 2e source.'
+const TIZEN_HLS_BUSY_MSG =
+  'La TV Samsung utilise déjà la conversion vidéo du PC. Arrêtez la lecture sur la TV ou utilisez VLC pour les fichiers de la Bibliothèque.'
 const VALID_NAV_ACTIONS = new Set<RemoteNavAction>([
   'up',
   'down',
@@ -119,6 +125,8 @@ const VALID_TIZEN_PLAYER_ACTIONS = new Set([
   'seekDelta',
   'cycleAudio',
   'cycleSubtitle',
+  'resync',
+  'toggleLiveSync',
   'next'
 ] as const)
 
@@ -131,6 +139,8 @@ export type TizenPlayerAction =
   | 'seekDelta'
   | 'cycleAudio'
   | 'cycleSubtitle'
+  | 'resync'
+  | 'toggleLiveSync'
   | 'next'
 
 export interface TizenMediaPayload {
@@ -383,11 +393,15 @@ export interface RemoteServerDeps {
     current: (sourceId?: string) => LockHolder | null
     acquire: (sourceId?: string) => Promise<LockToken>
     release: (token: LockToken, sourceId?: string) => void
+    getCapacity?: (sourceId?: string) => number
     hasFreeSlot?: (sourceId?: string) => boolean
   }
 
   /** Optional Xtream credentials for AES-256-GCM auto-provisioning of Samsung TV Standalone Mode (Bearer-only). */
   getXtreamCredentials?: () => { baseUrl: string; username: string; password: string } | null
+
+  /** Optional voluntary user feedback submission (used by iPhone Remote PWA & Samsung TV). */
+  sendFeedback?: (req: SendFeedbackRequest) => Promise<SendFeedbackResponse>
 }
 
 interface ResolvedMediaDescriptor {
@@ -411,6 +425,12 @@ interface ActiveMediaEntry {
   live: boolean
   activeRequests: number
   graceTimer: ReturnType<typeof setTimeout> | null
+}
+
+interface ActiveProxyEntry {
+  abort: AbortController
+  client: 'phone' | 'tizen'
+  sourceId: string
 }
 
 function isPrivateLanIpv4(host: string): boolean {
@@ -588,12 +608,14 @@ export class RemoteServer {
   private tizenStopPendingUntil = 0
 
   private readonly activeProxyStreams = new Set<symbol>()
-  private activeProxyAborts = new Set<AbortController>()
+  private activeProxyEntries = new Set<ActiveProxyEntry>()
 
   /** On-demand ffmpeg HLS session manager (built-in iPhone Safari / Tizen fallback player). */
   private hlsManager: HlsTranscodeManager
   /** Disk-backed read-ahead buffer for remote VOD streaming (Samsung TV). */
   private vodBuffer: VodBufferManager
+  private vodBufferSourceId: string | null = null
+  private hlsSourceId: string | null = null
   private hlsMediaKey: string | null = null
   private hlsPositionSecs: number | null = null
   private hlsDurationSecs: number | null = null
@@ -630,6 +652,7 @@ export class RemoteServer {
         onActiveChange: (active) => {
           setSystemKeepAwake('remote-hls', active)
           if (!active) {
+            this.hlsSourceId = null
             this.hlsMediaKey = null
             this.hlsPositionSecs = null
             this.hlsDurationSecs = null
@@ -643,8 +666,10 @@ export class RemoteServer {
       isClientStillActive: () => Boolean(this.isTizenOnline() && this.tizenPlayer.active),
       onActiveChange: (active) => {
         setSystemKeepAwake('vod-buffer', active)
+        if (!active) this.vodBufferSourceId = null
       },
       onIdleReap: () => {
+        this.vodBufferSourceId = null
         this.scheduleRemoteLockRelease(0)
       }
     })
@@ -711,6 +736,8 @@ export class RemoteServer {
       this.lastTizenPayload = null
       this.clearTizenReservation()
       this.vodBuffer.stopAll()
+      this.vodBufferSourceId = null
+      this.abortProxiesByClient('tizen')
       setSystemKeepAwake('tizen-playback', false)
       for (const [key, entry] of this.activeMediaEntries) {
         if (entry.client === 'tizen') {
@@ -731,6 +758,7 @@ export class RemoteServer {
       if (hls && hls.client !== 'tizen') {
         this.stopAllHls(false)
       }
+      this.abortProxiesByClient('phone')
       for (const [key, entry] of this.activeMediaEntries) {
         if (entry.client === 'phone') {
           if (entry.graceTimer) clearTimeout(entry.graceTimer)
@@ -789,7 +817,7 @@ export class RemoteServer {
         st.state === 'paused')
     ) {
       if (
-        this.activeProxyAborts.size > 0 ||
+        this.activeProxyEntries.size > 0 ||
         this.activeProxyStreams.size > 0 ||
         this.vodBuffer.hasActiveSession() ||
         this.vodBuffer.isProbing()
@@ -1889,6 +1917,8 @@ export class RemoteServer {
           return {
             libraryId: i.id,
             streamId: i.streamId,
+            source: i.source,
+            addedAt: i.addedAt,
             title: displayName(i.title),
             image: img(i.image),
             sizeBytes: i.sizeBytes,
@@ -1962,6 +1992,10 @@ export class RemoteServer {
         .map((i) => ({
           libraryId: i.id,
           kind: i.kind,
+          source: i.source,
+          addedAt: i.addedAt,
+          seriesName: i.seriesName,
+          image: img(i.image),
           title: displayName(i.title),
           sizeBytes: i.sizeBytes
         }))
@@ -2655,7 +2689,18 @@ export class RemoteServer {
             }
           }
         }
+        this.tizenStopPendingUntil = 0
         this.lastTizenPayload = playPayload
+        if (!desc.localPath) {
+          // Immediately yield any active phone stream on the same 1-connection IPTV source
+          // and reserve the lock before the TV even connects to /media/.
+          this.preemptPhoneStreamsForTizen(deps, desc.sourceId)
+          this.reserveForTizenStart(deps, desc.sourceId)
+        } else {
+          this.clearTizenReservation()
+          this.vodBuffer.stopAll()
+          this.vodBufferSourceId = null
+        }
         this.enqueueTizenCommand({
           type: 'play',
           payload: playPayload,
@@ -2710,6 +2755,7 @@ export class RemoteServer {
       }
       const desc = await this.resolveMediaDescriptor(deps, { type, id, seriesId, sourceId })
       const local = desc.localPath !== null
+      const isTizen = isTvClient(body.client)
       if (!local) {
         if (!deps.resolveMediaStream) {
           throw { status: 503, message: 'Lecture sur téléphone non disponible.' } satisfies HttpError
@@ -2717,8 +2763,14 @@ export class RemoteServer {
         if (this.isExternalPlaybackBusy(deps, desc.sourceId)) {
           throw { status: 409, message: TV_BUSY_MSG } satisfies HttpError
         }
+        if (!isTizen && this.isTizenRemoteBusy(deps, desc.sourceId)) {
+          deps.log(
+            'warn',
+            'Télécommande téléphone : lien média refusé (TV Samsung déjà active sur cette connexion IPTV)'
+          )
+          throw { status: 409, message: TIZEN_BUSY_MSG } satisfies HttpError
+        }
       }
-      const isTizen = isTvClient(body.client)
       if (isTizen) {
         this.tizenStopPendingUntil = 0
         this.lastTizenPayload = {
@@ -2729,8 +2781,9 @@ export class RemoteServer {
         }
       }
       if (isTizen && !local) {
-        // Reserve the IPTV connection BEFORE Samsung AVPlay even opens /media/,
-        // so DownloadManager yields immediately instead of triggering an HTTP 429 on startup.
+        // Preempt any phone VLC/Safari stream on the same 1-connection source and reserve the
+        // IPTV lock BEFORE Samsung AVPlay even opens /media/.
+        this.preemptPhoneStreamsForTizen(deps, desc.sourceId)
         this.reserveForTizenStart(deps, desc.sourceId)
       }
       const mediaToken = signMediaToken(pairingToken, {
@@ -2825,6 +2878,16 @@ export class RemoteServer {
       const desc = await this.resolveMediaDescriptor(deps, { type, id, seriesId, sourceId })
       const local = desc.localPath !== null
       const live = type === 'live'
+      const client = isTvClient(body.client) ? 'tizen' : 'safari'
+      const normSid = this.normalizeLockSourceId(deps, desc.sourceId)
+
+      if (client !== 'tizen' && this.hlsManager.getActiveSession()?.client === 'tizen') {
+        deps.log(
+          'warn',
+          'Télécommande téléphone : lecture Safari refusée (conversion vidéo déjà utilisée par la TV Samsung)'
+        )
+        throw { status: 409, message: TIZEN_HLS_BUSY_MSG } satisfies HttpError
+      }
 
       let source: string
       let userAgent: string | undefined
@@ -2843,10 +2906,32 @@ export class RemoteServer {
         if (this.isExternalPlaybackBusy(deps, desc.sourceId)) {
           throw { status: 409, message: TV_BUSY_MSG } satisfies HttpError
         }
-        // Stop old HLS / abort old proxy sockets WITHOUT releasing the unified remoteLockToken
-        // when staying on the same sourceId.
-        this.stopAllHls(false)
-        this.abortAllProxies(false)
+        if (client !== 'tizen' && this.isTizenRemoteBusy(deps, desc.sourceId)) {
+          deps.log(
+            'warn',
+            'Télécommande téléphone : lecture Safari refusée (TV Samsung déjà active sur cette connexion IPTV)'
+          )
+          throw { status: 409, message: TIZEN_BUSY_MSG } satisfies HttpError
+        }
+        if (client === 'tizen') {
+          this.tizenStopPendingUntil = 0
+          this.preemptPhoneStreamsForTizen(deps, desc.sourceId)
+          this.stopAllHls(false)
+          this.vodBuffer.stopAll()
+          this.vodBufferSourceId = null
+        } else {
+          // Phone Safari HLS: stop only phone streams (never kill an active TV vodBuffer on another source).
+          this.stopAllHls(false)
+          this.abortProxiesByClient('phone', this.getSourceCapacity(deps, normSid) <= 1 ? normSid : undefined)
+          if (
+            (this.vodBuffer.hasActiveSession() || this.vodBuffer.isProbing()) &&
+            (!this.vodBufferSourceId ||
+              (this.vodBufferSourceId === normSid && this.getSourceCapacity(deps, normSid) <= 1))
+          ) {
+            this.vodBuffer.stopAll()
+            this.vodBufferSourceId = null
+          }
+        }
 
         await this.acquireRemoteLock(deps, desc.sourceId)
         onReleaseLock = () => {
@@ -2865,7 +2950,6 @@ export class RemoteServer {
       }
 
       try {
-        const client = isTvClient(body.client) ? 'tizen' : 'safari'
         if (client === 'tizen') this.tizenStopPendingUntil = 0
         const session = await this.hlsManager.start({
           source,
@@ -2873,6 +2957,7 @@ export class RemoteServer {
           live,
           title: desc.title,
           client,
+          preferVideoCopy: body.preferVideoCopy === true,
           startSecs,
           audioOrder,
           userAgent,
@@ -2882,6 +2967,7 @@ export class RemoteServer {
             if (!this.hlsManager.getActiveSession()) setSystemKeepAwake('remote-hls', false)
           }
         })
+        this.hlsSourceId = local ? null : normSid
         const fallbackBase = this.getStatus().baseUrl ?? `http://127.0.0.1:${this.boundPort}`
         const origin = safeRequestOrigin(req, fallbackBase, this.boundPort)
         let durationSecs = session.durationSecs
@@ -3252,6 +3338,40 @@ export class RemoteServer {
       return
     }
 
+    // POST /api/feedback — voluntary bug report / feedback from paired phone PWA or Samsung TV
+    if (method === 'POST' && path === '/api/feedback') {
+      if (!deps.sendFeedback) {
+        sendJson(res, 503, { error: 'Envoi de retour indisponible.' })
+        return
+      }
+      const body = await readJsonBody(req)
+      const message = typeof body.message === 'string' ? body.message.trim().slice(0, 4000) : ''
+      if (message.length < 5) {
+        throw { status: 400, message: 'Veuillez décrire votre retour (5 caractères minimum).' } satisfies HttpError
+      }
+      const rawCat = typeof body.category === 'string' ? body.category : 'other'
+      const category =
+        rawCat === 'bug' || rawCat === 'sync' || rawCat === 'feature' || rawCat === 'other'
+          ? rawCat
+          : 'other'
+      const title = typeof body.title === 'string' ? body.title.trim().slice(0, 120) : undefined
+      const rawSrc = typeof body.source === 'string' ? body.source : 'iphone-remote'
+      const source =
+        rawSrc === 'iphone-remote' || rawSrc === 'tizen-tv' || rawSrc === 'app-pc'
+          ? rawSrc
+          : 'iphone-remote'
+      const includeLogs = body.includeLogs !== false
+      const outcome = await deps.sendFeedback({
+        category,
+        title,
+        message,
+        includeLogs,
+        source
+      })
+      sendJson(res, 200, { ok: true, ...outcome })
+      return
+    }
+
     // POST /api/power
     if (method === 'POST' && path === '/api/power') {
       const body = await readJsonBody(req)
@@ -3543,16 +3663,110 @@ export class RemoteServer {
     }
   }
 
-  private abortAllProxies(releaseLock = true): void {
-    this.vodBuffer.stopAll()
-    for (const ctrl of this.activeProxyAborts) {
+  private abortProxiesByClient(client: 'phone' | 'tizen', sourceId?: string): number {
+    let aborted = 0
+    for (const entry of [...this.activeProxyEntries]) {
+      if (entry.client !== client) continue
+      if (sourceId && entry.sourceId !== sourceId) continue
+      this.activeProxyEntries.delete(entry)
+      aborted++
       try {
-        ctrl.abort()
+        entry.abort.abort()
       } catch {
         // ignore
       }
     }
-    this.activeProxyAborts.clear()
+    if (aborted > 0) {
+      let removed = false
+      for (const [key, entry] of this.activeMediaEntries) {
+        if (entry.client !== client || entry.local) continue
+        if (entry.graceTimer) {
+          clearTimeout(entry.graceTimer)
+          entry.graceTimer = null
+        }
+        this.activeMediaEntries.delete(key)
+        removed = true
+      }
+      if (removed) this.emitStatusIfChanged()
+    }
+    return aborted
+  }
+
+  private getSourceCapacity(deps: RemoteServerDeps, normSid: string): number {
+    const fromLock = deps.streamLock?.getCapacity?.(normSid)
+    if (typeof fromLock === 'number' && Number.isFinite(fromLock) && fromLock >= 1) {
+      return Math.floor(fromLock)
+    }
+    const fromList = deps.listConnections?.().find((c) => c.id === normSid)?.maxConnections
+    if (typeof fromList === 'number' && Number.isFinite(fromList) && fromList >= 1) {
+      return Math.floor(fromList)
+    }
+    return 1
+  }
+
+  private isTizenUsingRemoteStream(deps: RemoteServerDeps, normSid: string, now = Date.now()): boolean {
+    const tizenSid = this.normalizeLockSourceId(deps, this.lastTizenPayload?.sourceId)
+    if (this.isTizenOnline(now) && this.tizenPlayer.active && !this.tizenPlayer.local && tizenSid === normSid) {
+      return true
+    }
+    if (this.tizenRemoteReserveUntil > now && tizenSid === normSid) {
+      return true
+    }
+    if (
+      (this.vodBuffer.hasActiveSession() || this.vodBuffer.isProbing()) &&
+      this.vodBufferSourceId === normSid
+    ) {
+      return true
+    }
+    const hls = this.hlsManager.getActiveSession()
+    if (hls && hls.client === 'tizen' && !hls.local && this.hlsSourceId === normSid) {
+      return true
+    }
+    return false
+  }
+
+  private isTizenRemoteBusy(deps: RemoteServerDeps, sourceId?: string): boolean {
+    const normSid = this.normalizeLockSourceId(deps, sourceId)
+    if (!this.isTizenUsingRemoteStream(deps, normSid)) return false
+    return this.getSourceCapacity(deps, normSid) <= 1
+  }
+
+  private preemptPhoneStreamsForTizen(deps: RemoteServerDeps, sourceId?: string): void {
+    const normSid = this.normalizeLockSourceId(deps, sourceId)
+    if (this.getSourceCapacity(deps, normSid) > 1) return
+    const aborted = this.abortProxiesByClient('phone', normSid)
+    if (aborted > 0) {
+      deps.log(
+        'info',
+        `Télécommande TV Samsung : coupure de ${aborted} flux téléphone sur la même connexion IPTV`
+      )
+    }
+    const hls = this.hlsManager.getActiveSession()
+    if (
+      hls &&
+      hls.client !== 'tizen' &&
+      !hls.local &&
+      (!this.hlsSourceId || this.hlsSourceId === normSid)
+    ) {
+      this.stopAllHls(false)
+      deps.log(
+        'info',
+        'Télécommande TV Samsung : lecture Safari téléphone arrêtée (priorité TV sur connexion 1 flux)'
+      )
+    }
+  }
+
+  private abortAllProxies(releaseLock = true): void {
+    this.vodBuffer.stopAll()
+    this.vodBufferSourceId = null
+    for (const entry of this.activeProxyEntries) {
+      try {
+        entry.abort.abort()
+      } catch {
+        // ignore
+      }
+    }
+    this.activeProxyEntries.clear()
     this.activeProxyStreams.clear()
     this.clearMediaEntries('remote')
     if (releaseLock) {
@@ -3561,6 +3775,7 @@ export class RemoteServer {
   }
 
   private stopAllHls(releaseLock = true): void {
+    this.hlsSourceId = null
     this.hlsMediaKey = null
     this.hlsPositionSecs = null
     this.hlsDurationSecs = null
@@ -3925,17 +4140,48 @@ export class RemoteServer {
       return
     }
 
-    // Stop any older remote HLS session WITHOUT releasing the unified remoteLockToken.
-    if (this.hlsManager.hasActiveRemoteSession()) {
-      this.stopAllHls(false)
+    const normSid = this.normalizeLockSourceId(deps, desc.sourceId)
+    const singleSlot = this.getSourceCapacity(deps, normSid) <= 1
+
+    // Priority TV Samsung on 1-connection IPTV sources: reject phone VLC/direct retries
+    // BEFORE touching vodBuffer or upstream sockets (prevents background VLC retries
+    // from silently killing the TV's VOD buffer or fighting over the single IPTV slot).
+    if (mediaClient !== 'tizen' && this.isTizenRemoteBusy(deps, desc.sourceId)) {
+      deps.log(
+        'warn',
+        `Télécommande téléphone : flux proxy refusé (${desc.title}) — TV Samsung active sur cette connexion IPTV`
+      )
+      sendJson(res, 409, { error: TIZEN_BUSY_MSG })
+      return
     }
-    // Strict 1-connection rule: stop any Tizen VOD read-ahead worker when switching to live
-    // or to a phone VLC stream (which bypasses vodBuffer).
+
+    if (mediaClient === 'tizen') {
+      this.preemptPhoneStreamsForTizen(deps, desc.sourceId)
+    }
+
+    // Stop any older remote HLS session on the same 1-connection source (or same client)
+    // WITHOUT releasing the unified remoteLockToken.
+    if (this.hlsManager.hasActiveRemoteSession()) {
+      const hls = this.hlsManager.getActiveSession()
+      if (
+        hls &&
+        (hls.client === mediaClient ||
+          (singleSlot && (!this.hlsSourceId || this.hlsSourceId === normSid)))
+      ) {
+        this.stopAllHls(false)
+      }
+    }
+    // Strict 1-connection rule: stop any Tizen VOD read-ahead worker when TV switches to live,
+    // or when a phone VLC stream starts on the same 1-slot source (only reachable when TV is idle).
     if (
-      (desc.remote.kind === 'live' || mediaClient !== 'tizen') &&
-      (this.vodBuffer.hasActiveSession() || this.vodBuffer.isProbing())
+      (this.vodBuffer.hasActiveSession() || this.vodBuffer.isProbing()) &&
+      ((mediaClient === 'tizen' && desc.remote.kind === 'live') ||
+        (mediaClient !== 'tizen' &&
+          singleSlot &&
+          (!this.vodBufferSourceId || this.vodBufferSourceId === normSid)))
     ) {
       this.vodBuffer.stopAll()
+      this.vodBufferSourceId = null
     }
 
     let leaseGen: number
@@ -3950,8 +4196,13 @@ export class RemoteServer {
     const proxyStreamTag = Symbol('proxy-stream')
     this.activeProxyStreams.add(proxyStreamTag)
     const abortController = new AbortController()
+    const proxyEntry: ActiveProxyEntry = {
+      abort: abortController,
+      client: mediaClient,
+      sourceId: normSid
+    }
     const reqTag = Symbol('proxy-media')
-    this.activeProxyAborts.add(abortController)
+    this.activeProxyEntries.add(proxyEntry)
     this.activeMediaRequests.add(reqTag)
     setSystemKeepAwake('remote-media', true)
     const activityKey = trackActivity
@@ -3965,6 +4216,9 @@ export class RemoteServer {
         deps.log('warn', `Télécommande /media : ${scrubSecrets((e as Error).message)}`)
         sendJson(res, 502, { error: 'Flux indisponible auprès du fournisseur.' })
         return
+      }
+      if (mediaClient === 'tizen' && desc.remote.kind !== 'live') {
+        this.vodBufferSourceId = normSid
       }
       const vodOutcome =
         mediaClient === 'tizen' && desc.remote.kind !== 'live'
@@ -4000,7 +4254,7 @@ export class RemoteServer {
       }
     } finally {
       if (activityKey) this.endMediaActivity(activityKey)
-      this.activeProxyAborts.delete(abortController)
+      this.activeProxyEntries.delete(proxyEntry)
       this.activeMediaRequests.delete(reqTag)
       this.activeProxyStreams.delete(proxyStreamTag)
       if (this.activeMediaRequests.size === 0) setSystemKeepAwake('remote-media', false)
