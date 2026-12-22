@@ -7,6 +7,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import io.tv2026.android.core.data.ProviderIds
 import androidx.room.RawQuery
 import androidx.room.Transaction
 import androidx.sqlite.db.SupportSQLiteQuery
@@ -95,6 +96,17 @@ abstract class CatalogDao(private val db: RoomDatabase) {
     @Query("DELETE FROM categories WHERE kind = :kind")
     abstract suspend fun deleteCategories(kind: CatalogKind)
 
+    @Query("DELETE FROM categories WHERE kind = :kind AND category_id GLOB :glob")
+    protected abstract suspend fun deleteCategoriesMatching(kind: CatalogKind, glob: String)
+
+    @Query("DELETE FROM categories WHERE kind = :kind AND category_id NOT GLOB 'p[0-9]*:*'")
+    protected abstract suspend fun deleteCategoriesOfFirst(kind: CatalogKind)
+
+    /** One provider's categories (see ProviderIds.category). */
+    open suspend fun deleteCategories(kind: CatalogKind, provider: Int) =
+        if (provider == 0) deleteCategoriesOfFirst(kind)
+        else deleteCategoriesMatching(kind, io.tv2026.android.core.data.ProviderIds.categoryGlob(provider))
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     abstract suspend fun insertCategories(rows: List<CategoryEntity>)
 
@@ -106,8 +118,9 @@ abstract class CatalogDao(private val db: RoomDatabase) {
     @Query("SELECT * FROM vod_streams WHERE stream_id = :id")
     abstract suspend fun vod(id: Long): VodStreamEntity?
 
-    @Query("SELECT * FROM vod_streams WHERE group_key = (SELECT group_key FROM vod_streams WHERE stream_id = :id) AND group_key != '' ORDER BY version_rank DESC, stream_id")
-    abstract fun vodVersions(id: Long): Flow<List<VodStreamEntity>>
+    /** All copies of a title: the preferred one, then best first (the [main] provider's on a tie). */
+    @Query("SELECT * FROM vod_streams WHERE group_key = (SELECT group_key FROM vod_streams WHERE stream_id = :id) AND group_key != '' ORDER BY is_primary DESC, version_rank DESC, (stream_id >> 40) = :main DESC, stream_id")
+    abstract fun vodVersions(id: Long, main: Int): Flow<List<VodStreamEntity>>
 
     @Query("SELECT stream_id AS id, name, year, category_id, tmdb_id FROM vod_streams")
     abstract suspend fun vodGroupingRows(): List<GroupingRow>
@@ -124,15 +137,18 @@ abstract class CatalogDao(private val db: RoomDatabase) {
     @Query("DELETE FROM vod_streams")
     abstract suspend fun deleteVod()
 
+    @Query("DELETE FROM vod_streams WHERE stream_id BETWEEN :from AND :to")
+    abstract suspend fun deleteVodRange(from: Long, to: Long)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     abstract suspend fun insertVod(rows: List<VodStreamEntity>)
 
     @Transaction
-    open suspend fun replaceVod(categories: List<CategoryEntity>, rows: List<VodStreamEntity>) {
-        deleteCategories(CatalogKind.VOD)
+    open suspend fun replaceVod(provider: Int, categories: List<CategoryEntity>, rows: List<VodStreamEntity>) {
+        deleteCategories(CatalogKind.VOD, provider)
         insertCategories(categories)
         withoutIndexes("vod_streams") {
-            deleteVod()
+            deleteVodRange(ProviderIds.first(provider), ProviderIds.last(provider))
             insertMany("vod_streams", VOD_COLUMNS, rows) { r ->
                 long(r.streamId); text(r.name); text(r.searchName); text(r.streamIcon); double(r.rating)
                 text(r.containerExtension); text(r.categoryId); long(r.year?.toLong()); long(r.addedAt); long(r.tmdbId)
@@ -150,8 +166,12 @@ abstract class CatalogDao(private val db: RoomDatabase) {
     @Query("SELECT * FROM series WHERE series_id = :id")
     abstract suspend fun series(id: Long): SeriesEntity?
 
-    @Query("SELECT * FROM series WHERE group_key = (SELECT group_key FROM series WHERE series_id = :id) AND group_key != '' ORDER BY version_rank DESC, series_id")
-    abstract fun seriesVersions(id: Long): Flow<List<SeriesEntity>>
+    @Query("SELECT * FROM series WHERE group_key = (SELECT group_key FROM series WHERE series_id = :id) AND group_key != '' ORDER BY is_primary DESC, version_rank DESC, (series_id >> 40) = :main DESC, series_id")
+    abstract fun seriesVersions(id: Long, main: Int): Flow<List<SeriesEntity>>
+
+    /** Ids of all copies of the series [id] (itself included, even ungrouped). */
+    @Query("SELECT series_id FROM series WHERE series_id = :id OR (group_key != '' AND group_key = (SELECT group_key FROM series WHERE series_id = :id))")
+    abstract suspend fun seriesCopyIds(id: Long): List<Long>
 
     @Query("SELECT series_id AS id, name, year, category_id, tmdb_id FROM series")
     abstract suspend fun seriesGroupingRows(): List<GroupingRow>
@@ -168,15 +188,18 @@ abstract class CatalogDao(private val db: RoomDatabase) {
     @Query("DELETE FROM series")
     abstract suspend fun deleteSeries()
 
+    @Query("DELETE FROM series WHERE series_id BETWEEN :from AND :to")
+    abstract suspend fun deleteSeriesRange(from: Long, to: Long)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     abstract suspend fun insertSeries(rows: List<SeriesEntity>)
 
     @Transaction
-    open suspend fun replaceSeries(categories: List<CategoryEntity>, rows: List<SeriesEntity>) {
-        deleteCategories(CatalogKind.SERIES)
+    open suspend fun replaceSeries(provider: Int, categories: List<CategoryEntity>, rows: List<SeriesEntity>) {
+        deleteCategories(CatalogKind.SERIES, provider)
         insertCategories(categories)
         withoutIndexes("series") {
-            deleteSeries()
+            deleteSeriesRange(ProviderIds.first(provider), ProviderIds.last(provider))
             insertMany("series", SERIES_COLUMNS, rows) { r ->
                 long(r.seriesId); text(r.name); text(r.searchName); text(r.cover); double(r.rating); text(r.categoryId)
                 long(r.year?.toLong()); long(r.lastModified); text(r.plot); text(r.genre); long(r.tmdbId)
@@ -200,21 +223,48 @@ abstract class CatalogDao(private val db: RoomDatabase) {
     @Query("DELETE FROM live_streams")
     abstract suspend fun deleteLive()
 
+    @Query("DELETE FROM live_streams WHERE stream_id BETWEEN :from AND :to")
+    abstract suspend fun deleteLiveRange(from: Long, to: Long)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     abstract suspend fun insertLive(rows: List<LiveStreamEntity>)
 
     @Transaction
-    open suspend fun replaceLive(categories: List<CategoryEntity>, rows: List<LiveStreamEntity>) {
-        deleteCategories(CatalogKind.LIVE)
+    open suspend fun replaceLive(provider: Int, categories: List<CategoryEntity>, rows: List<LiveStreamEntity>) {
+        deleteCategories(CatalogKind.LIVE, provider)
         insertCategories(categories)
         withoutIndexes("live_streams") {
-            deleteLive()
+            deleteLiveRange(ProviderIds.first(provider), ProviderIds.last(provider))
             insertMany("live_streams", LIVE_COLUMNS, rows) { r ->
                 long(r.streamId); text(r.name); text(r.searchName); text(r.icon); long(r.number?.toLong())
                 text(r.epgChannelId); text(r.categoryId); bool(r.hasArchive); long(r.position.toLong())
             }
         }
     }
+
+    /** Everything of a removed provider. */
+    @Transaction
+    open suspend fun deleteProvider(provider: Int) {
+        for (kind in CatalogKind.entries) deleteCategories(kind, provider)
+        deleteVodRange(ProviderIds.first(provider), ProviderIds.last(provider))
+        deleteSeriesRange(ProviderIds.first(provider), ProviderIds.last(provider))
+        deleteLiveRange(ProviderIds.first(provider), ProviderIds.last(provider))
+        // Its "en cours" cards could no longer play ("Vu" marks are kept: harmless, and back
+        // in use if the same provider is added again under this number — it never is).
+        deleteProgressRange(ProviderIds.first(provider), ProviderIds.last(provider))
+        // Its "Ma liste" entries (unplayable now) and the new-episode checks of titles gone.
+        deleteMyListRange(ProviderIds.first(provider), ProviderIds.last(provider))
+        deleteOrphanNewEpisodes()
+    }
+
+    @Query("DELETE FROM my_list WHERE id BETWEEN :first AND :last")
+    protected abstract suspend fun deleteMyListRange(first: Long, last: Long)
+
+    @Query("DELETE FROM new_episodes WHERE group_key NOT IN (SELECT group_key FROM series)")
+    protected abstract suspend fun deleteOrphanNewEpisodes()
+
+    @Query("DELETE FROM progress WHERE media_id BETWEEN :first AND :last")
+    protected abstract suspend fun deleteProgressRange(first: Long, last: Long)
 
     @Transaction
     open suspend fun setVodVersions(rows: List<Versions.Output>) {

@@ -45,3 +45,56 @@ val MIGRATION_6_7 = object : Migration(6, 7) {
         db.execSQL("CREATE INDEX IF NOT EXISTS `index_watched_parent_id` ON `watched` (`parent_id`)")
     }
 }
+
+/** v8: finished films / episodes stay in "en cours" (removed by hand only). */
+val MIGRATION_7_8 = object : Migration(7, 8) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `progress` ADD COLUMN `finished` INTEGER NOT NULL DEFAULT 0")
+    }
+}
+
+/** v10: what is known of the followed series, to tell their new episodes. */
+val MIGRATION_9_10 = object : Migration(9, 10) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `new_episodes` (`group_key` TEXT NOT NULL, `signature` INTEGER NOT NULL, " +
+                "`latest` INTEGER NOT NULL, `entries` TEXT NOT NULL, `checked_at` INTEGER NOT NULL, PRIMARY KEY(`group_key`))",
+        )
+    }
+}
+
+/** Devices of the household: what is synced (core/sync). */
+val MIGRATION_10_11 = object : Migration(10, 11) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `sync_records` (`type` TEXT NOT NULL, `key` TEXT NOT NULL, `value` TEXT, " +
+                "`updated_at` INTEGER NOT NULL, `origin` TEXT NOT NULL, `seq` INTEGER NOT NULL, " +
+                "`pending` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`type`, `key`))",
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_sync_records_seq` ON `sync_records` (`seq`)")
+    }
+}
+
+/** "Ma liste". */
+val MIGRATION_11_12 = object : Migration(11, 12) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `my_list` (`kind` TEXT NOT NULL, `id` INTEGER NOT NULL, `title` TEXT NOT NULL, " +
+                "`image` TEXT, `group_key` TEXT NOT NULL, `added_at` INTEGER NOT NULL, PRIMARY KEY(`kind`, `id`))",
+        )
+    }
+}
+
+/** New episodes are counted only in the languages being watched: every series is checked again. */
+val MIGRATION_12_13 = object : Migration(12, 13) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("UPDATE new_episodes SET signature = -1")
+    }
+}
+
+/** Actor pages and "Dans le même esprit" find titles by TMDB id: indexed instead of a full scan. */
+val MIGRATION_13_14 = object : Migration(13, 14) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_genre_lookups_kind_tmdb_id` ON `genre_lookups` (`kind`, `tmdb_id`)")
+    }
+}

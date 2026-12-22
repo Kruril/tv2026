@@ -34,8 +34,21 @@ data class ContinueItem(
     private val playTitle: String,
     /** Series of an episode: "en cours" opens its page. */
     val parentId: Long?,
+    /** Watched to the end (stays until removed by hand). */
+    val finished: Boolean = false,
+    /** Series: its title group (all copies), for its new episodes. */
+    val groupKey: String? = null,
+    /** Series: new episodes not watched yet. */
+    val newEpisodes: Int = 0,
 ) {
-    val progress: Float get() = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
+    /** Next episode of the series, not started yet. */
+    val upNext: Boolean get() = !finished && positionMs == 0L
+
+    val progress: Float get() = when {
+        finished -> 1f
+        durationMs > 0 -> (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
+        else -> 0f
+    }
 
     /** Playing it resumes at the saved position (the player reads it). */
     fun request() = PlayRequest(
@@ -55,18 +68,25 @@ class HomeRepository(
     private val keyStore: TmdbKeyStore,
     private val cache: SharedPreferences,
     private val clientFactory: (String) -> TmdbClient = { TmdbClient(it) },
+    /** Providers set up: cards of a removed one are not shown (they could not play). */
+    private val providers: Flow<Set<Int>> = kotlinx.coroutines.flow.flowOf(setOf(0)),
     private val now: () -> Long = System::currentTimeMillis,
 ) {
     val continueWatching: Flow<List<ContinueItem>> =
-        progressDao.observeRecent(RECENT_SCAN).map { rows ->
-            val seenSeries = HashSet<Long>()
+        kotlinx.coroutines.flow.combine(progressDao.observeRecent(RECENT_SCAN), providers) { all, known ->
+            all.filter { ProviderIds.provider(it.mediaId) in known }
+        }.map { rows ->
+            val seenSeries = HashSet<String>()
             rows.mapNotNull { r ->
                 when (r.kind) {
                     MediaKind.MOVIE -> movieItem(r, catalogDao.vod(r.mediaId))
-                    // One entry per series: its most recent episode. Rows saved before this
-                    // version lack the series id / extension and cannot be replayed from here.
-                    MediaKind.EPISODE -> r.parentId?.takeIf { r.ext.isNotEmpty() && seenSeries.add(it) }
-                        ?.let { episodeItem(r, catalogDao.series(it)) }
+                    // One entry per series (all its copies: several providers): its most recent
+                    // episode. Rows saved before v5 lack the series id / extension and cannot be
+                    // replayed from here.
+                    MediaKind.EPISODE -> r.parentId?.takeIf { r.ext.isNotEmpty() }?.let { id ->
+                        val s = catalogDao.series(id)
+                        if (seenSeries.add(s?.groupKey?.takeIf { it.isNotEmpty() } ?: "id:$id")) episodeItem(r, s) else null
+                    }
                 }
             }.let { all ->
                 // Up to MAX_CONTINUE of each kind (films / series are shown in separate rows).
@@ -80,16 +100,28 @@ class HomeRepository(
         if (ext.isEmpty()) return null
         return ContinueItem(
             MediaKind.MOVIE, r.mediaId, v?.displayName?.ifEmpty { null } ?: v?.name ?: r.title, null,
-            r.image ?: v?.streamIcon, r.positionMs, r.durationMs, ext, r.title, null,
+            r.image ?: v?.streamIcon, r.positionMs, r.durationMs, ext, r.title, null, r.finished,
         )
     }
 
     private fun episodeItem(r: ProgressEntity, s: SeriesEntity?) = ContinueItem(
         MediaKind.EPISODE, r.mediaId, s?.displayName?.ifEmpty { null } ?: s?.name ?: r.title, r.subtitle,
-        r.image ?: s?.cover, r.positionMs, r.durationMs, r.ext, r.title, r.parentId,
+        r.image ?: s?.cover, r.positionMs, r.durationMs, r.ext, r.title, r.parentId, r.finished,
+        groupKey = s?.groupKey?.takeIf { it.isNotEmpty() },
     )
 
-    suspend fun removeContinue(item: ContinueItem) = progressDao.delete(item.kind, item.id)
+    /**
+     * Series: one card stands for the whole series, so every episode position goes — removing
+     * only the latest one would let an older episode take its place on the next refresh.
+     */
+    suspend fun removeContinue(item: ContinueItem) {
+        val series = item.parentId
+        // All copies: the card stands for the title, whichever provider's copy was watched.
+        if (item.kind == MediaKind.EPISODE && series != null) {
+            (catalogDao.seriesCopyIds(series) + series).distinct().forEach { progressDao.deleteSeriesEpisodes(it) }
+        }
+        else progressDao.delete(item.kind, item.id)
+    }
 
     // ------------------------------------------------------------ trending
 

@@ -17,8 +17,12 @@ import io.tv2026.android.core.download.DownloadEntity
     entities = [
         CategoryEntity::class, VodStreamEntity::class, SeriesEntity::class, LiveStreamEntity::class,
         ProgressEntity::class, DownloadEntity::class, TrendingEntity::class, WatchedEntity::class,
+        GenreEntity::class, TitleGenreEntity::class, GenreLookupEntity::class,
+        io.tv2026.android.core.data.NewEpisodesEntity::class,
+        io.tv2026.android.core.sync.SyncRecordEntity::class,
+        io.tv2026.android.core.data.MyListEntity::class,
     ],
-    version = 7,
+    version = 14,
     exportSchema = true,
     autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5)],
 )
@@ -27,9 +31,14 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun progressDao(): ProgressDao
     abstract fun downloadDao(): DownloadDao
     abstract fun trendingDao(): TrendingDao
+    abstract fun genreDao(): GenreDao
+    abstract fun castDao(): CastDao
+    abstract fun newEpisodesDao(): io.tv2026.android.core.data.NewEpisodesDao
+    abstract fun syncDao(): io.tv2026.android.core.sync.SyncDao
+    abstract fun myListDao(): io.tv2026.android.core.data.MyListDao
 
     companion object {
         fun build(context: Context): AppDatabase =
-            Room.databaseBuilder(context, AppDatabase::class.java, "tv2026.db").addMigrations(MIGRATION_5_6, MIGRATION_6_7).build()
+            Room.databaseBuilder(context, AppDatabase::class.java, "tv2026.db").addMigrations(MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14).build()
     }
 }

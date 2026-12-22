@@ -4,6 +4,7 @@ import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.SkipNext
 import io.tv2026.android.core.player.PlayRequest
 import io.tv2026.android.ui.common.tvFocus
+import io.tv2026.android.ui.common.tvInitialFocus
 import android.widget.FrameLayout
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -27,7 +28,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AspectRatio
@@ -455,13 +455,17 @@ private fun TrackPicker(
         confirmButton = { TextButton(onClick = onDismiss, modifier = Modifier.tvFocus(androidx.compose.foundation.shape.RoundedCornerShape(50), 1.05f)) { Text("Fermer") } },
         title = { Text(title) },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                options.forEach { t ->
+            // Opens scrolled to the current choice (one line above it shows there is more).
+            val start = options.indexOfFirst { it.id == selected }.coerceAtLeast(1) - 1
+            // Only on opening: scrolled away and back, the current line must not take the focus again.
+            var arriving by remember { mutableStateOf(true) }
+            androidx.compose.foundation.lazy.LazyColumn(state = androidx.compose.foundation.lazy.rememberLazyListState(start)) {
+                items(options.size) { i -> val t = options[i]
                     Row(
-                        Modifier.fillMaxWidth().tvFocus(zoom = 1f).selectable(t.id == selected) { onPick(t.id) }.padding(vertical = 4.dp),
+                        Modifier.fillMaxWidth().tvInitialFocus(t.id == selected && arriving) { arriving = false }.tvFocus(zoom = 1f).selectable(t.id == selected) { onPick(t.id) }.padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        RadioButton(t.id == selected, onClick = { onPick(t.id) })
+                        RadioButton(t.id == selected, onClick = null) // the row handles the click: one focus stop per line
                         Text(t.name)
                     }
                 }

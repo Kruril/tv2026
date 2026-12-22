@@ -53,7 +53,7 @@ class PlayerViewModel(private val container: AppContainer, context: Context) : V
     }
     val controller = PlaybackController(
         engine = engine,
-        lock = container.connectionLock,
+        locks = container.connectionLocks,
         progress = container.progress,
         // A finished download plays from disk (offline, no provider connection).
         resolveUrl = { req ->
@@ -154,12 +154,17 @@ class PlayerActivity : ComponentActivity() {
         setContent {
             Tv2026Theme {
                 val next by vm.nextEpisode.collectAsState()
+                // Same TV / phone choice as the main screen (pick lists open on the current choice…).
+                val uiMode by (application as Tv2026App).container.settings.uiMode.collectAsState()
+                val tv = androidx.compose.runtime.remember(uiMode) { io.tv2026.android.ui.common.useTvLayout(uiMode, this) }
+                androidx.compose.runtime.CompositionLocalProvider(io.tv2026.android.ui.common.LocalTvMode provides tv) {
                 PlayerScreen(
                     vm.engine, vm.controller, inPip = inPip.value, onClose = ::finish, onSwitchEngine = vm::switchEngine,
                     nextEpisode = next, onNext = vm::playNext,
                     avOffsetMs = vm.avOffsetMs.collectAsState().value, bluetooth = vm.bluetooth.collectAsState().value,
                     onAvOffset = vm::setAvOffset,
                 )
+                }
             }
         }
         if (savedInstanceState == null) intent.toPlayRequest()?.let(vm.controller::open) ?: finish()
@@ -250,7 +255,9 @@ class PlayerActivity : ComponentActivity() {
                     .putExtra(X_TITLE, req.title)
                     .putExtra(X_SUBTITLE, req.subtitle)
                     .putExtra(X_PARENT, req.parentId ?: -1L)
-                    .putExtra(X_IMAGE, req.image),
+                    .putExtra(X_IMAGE, req.image)
+                    // From another device (Sur la TV): started by the app, not a screen.
+                    .apply { if (context !is android.app.Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) },
             )
         }
 

@@ -232,6 +232,12 @@ object Versions {
     private val QUALITY_SCORE = mapOf("4K" to 4, "FHD" to 3, "HD" to 2, "SD" to 0)
     private val LANG_SCORE = mapOf("FR" to 3, "MULTI" to 2, "VOSTFR" to 1)
 
+    /**
+     * Lowest [rank] of a copy in French (FR audio; MULTI and VOSTFR don't count). A group's
+     * preferred copy is its best ranked: the group has a French copy if that one is at least this.
+     */
+    const val FRENCH_RANK = 30
+
     /** "French first", then quality: FR > MULTI > VOSTFR > others; 4K > FHD > HD > unknown > SD. */
     fun rank(p: Parsed): Int {
         val lang = p.langs.maxOfOrNull { LANG_SCORE[it] ?: 0 } ?: 0
@@ -241,6 +247,12 @@ object Versions {
 
     /** Short label for the version picker: "FR · 4K · HDR". Empty when nothing is known. */
     fun label(p: Parsed): String = (p.langs + listOfNotNull(p.quality) + p.extras).joinToString(" · ")
+
+    /** The languages a copy's [label] names ("FR · 4K" → FR); empty when it names none. */
+    fun langsOf(label: String): Set<String> {
+        val known = LANG.values.toSet()
+        return label.split(" · ").filter { it in known }.toSet()
+    }
 
     // --------------------------------------------------------------- grouping
 
@@ -261,13 +273,17 @@ object Versions {
      * 1. Same provider TMDB id → same title, whatever the language ("Arrival" / "Premier Contact").
      * 2. Same clean title + year → same title, unless that would merge two different TMDB ids.
      *    Year-less copies join the single year known for that title — except when the same
-     *    exact name appears twice in one category: those are episodes or parts listed as
-     *    films ("TR - Stiller Konussun" ×44), so they stay apart.
+     *    exact name appears twice in one category of one provider: those are episodes or parts
+     *    listed as films ("TR - Stiller Konussun" ×44), so they stay apart.
      *
      * Returns one Output per input, in input order. Kept compact (arrays, shared strings):
      * real catalogues hold 200k+ films and this runs on phones.
+     *
+     * Several providers: copies from all of them group together (their ids carry the provider,
+     * see ProviderIds). The preferred copy is the best one whatever its provider; between equally
+     * good copies, [mainProvider]'s.
      */
-    fun group(items: List<Input>): List<Output> {
+    fun group(items: List<Input>, mainProvider: Int = 0): List<Output> {
         val n = items.size
         val base = arrayOfNulls<String>(n)
         val title = arrayOfNulls<String>(n)
@@ -312,7 +328,8 @@ object Versions {
                 val run = order.subList(start, end)
                 val years = run.mapNotNullTo(HashSet()) { year[it].takeIf { y -> y != 0 } }
                 val seen = HashSet<String>()
-                val episodes = run.any { year[it] == 0 && !seen.add(items[it].name.trim() + "\u0000" + items[it].categoryName) }
+                // Within one provider: two providers listing the same film the same way are copies.
+                val episodes = run.any { year[it] == 0 && !seen.add(items[it].name.trim() + "\u0000" + items[it].categoryName + "\u0000" + ProviderIds.provider(items[it].id)) }
                 val firstOfYear = HashMap<Int, Int>()
                 for (i in run) {
                     val y = if (year[i] != 0) year[i] else if (episodes) continue else years.singleOrNull() ?: 0
@@ -330,7 +347,7 @@ object Versions {
             size[r]++
             if (best[r] < 0 || rankOf[i] > rankOf[best[r]]) best[r] = i
             val p = prim[r]
-            if (p < 0 || rankOf[i] > rankOf[p] || (rankOf[i] == rankOf[p] && items[i].id < items[p].id)) prim[r] = i
+            if (p < 0 || rankOf[i] > rankOf[p] || (rankOf[i] == rankOf[p] && preferredTie(items[i].id, items[p].id, mainProvider))) prim[r] = i
             if (firstYear[r] == 0) firstYear[r] = year[i]
         }
         val keyOf = arrayOfNulls<String>(n)
@@ -347,5 +364,12 @@ object Versions {
             out += Output(items[i].id, key, base[b]!!, labelOf[i]!!, rankOf[i], size[r], primary = prim[r] == i)
         }
         return out
+    }
+
+    /** Equally good copies: the main provider's, then the lowest id (the oldest listing). */
+    internal fun preferredTie(a: Long, b: Long, mainProvider: Int): Boolean {
+        val am = ProviderIds.provider(a) == mainProvider
+        val bm = ProviderIds.provider(b) == mainProvider
+        return if (am != bm) am else a < b
     }
 }

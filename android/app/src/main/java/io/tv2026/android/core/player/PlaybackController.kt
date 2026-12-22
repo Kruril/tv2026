@@ -1,6 +1,7 @@
 package io.tv2026.android.core.player
 
 import io.tv2026.android.core.connection.ConnectionLock
+import io.tv2026.android.core.connection.ConnectionLocks
 import io.tv2026.android.core.connection.LockHolder
 import io.tv2026.android.core.connection.LockToken
 import kotlinx.coroutines.CancellationException
@@ -66,7 +67,8 @@ data class PlaybackUi(
  */
 class PlaybackController(
     private val engine: PlayerEngine,
-    private val lock: ConnectionLock,
+    /** One lock per provider: a stream takes its provider's. */
+    private val locks: ConnectionLocks,
     private val progress: ProgressStore,
     private val resolveUrl: suspend (PlayRequest) -> String,
     private val scope: CoroutineScope,
@@ -79,6 +81,8 @@ class PlaybackController(
             .stateIn(scope, SharingStarted.Eagerly, PlaybackUi())
 
     private var token: LockToken? = null
+    /** The lock [token] belongs to. */
+    private var lock: ConnectionLock? = null
     private var source: MediaSource? = null
     private var openJob: Job? = null
     private var watchJob: Job? = null
@@ -102,7 +106,7 @@ class PlaybackController(
                 val url = resolveUrl(req)
                 // A downloaded file plays from disk: it needs no provider connection.
                 val network = url.startsWith("http://", true) || url.startsWith("https://", true)
-                if (network) token = lock.acquire(LockHolder.PLAYBACK)
+                if (network) token = locks.forMedia(req.id).also { lock = it }.acquire(LockHolder.PLAYBACK)
                 internal.update { it.copy(phase = Phase.STARTING) }
                 val resumeMs = if (req.isLive) 0L else progress.get(req) ?: 0L
                 lastPositionMs = resumeMs
@@ -131,13 +135,18 @@ class PlaybackController(
     fun play() = engine.play()
 
     fun seekBy(deltaMs: Long) {
+        // A channel can't be moved in (VLC would try on the stream, D-pad left/right).
+        if (internal.value.request?.isLive == true) return
         val s = engine.snapshot.value
         if (!s.seekable) return
         val max = if (s.durationMs > 0) s.durationMs - 1000 else Long.MAX_VALUE
         engine.seekTo((s.positionMs + deltaMs).coerceIn(0, max))
     }
 
-    fun seekTo(ms: Long) = engine.seekTo(ms)
+    fun seekTo(ms: Long) {
+        if (internal.value.request?.isLive == true) return
+        engine.seekTo(ms)
+    }
 
     /** "Restart from the beginning" after an automatic resume. */
     fun restart() {
@@ -249,8 +258,9 @@ class PlaybackController(
     }
 
     private fun releaseLock() {
-        token?.let(lock::release)
+        token?.let { t -> lock?.release(t) }
         token = null
+        lock = null
     }
 
     private suspend fun saveOrClear(req: PlayRequest, positionMs: Long, durationMs: Long, watchedRatio: Double = WATCHED_RATIO) {

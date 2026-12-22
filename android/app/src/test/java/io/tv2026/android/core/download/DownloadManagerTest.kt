@@ -1,6 +1,7 @@
 package io.tv2026.android.core.download
 
 import io.tv2026.android.core.connection.ConnectionLock
+import io.tv2026.android.core.connection.ConnectionLocks
 import io.tv2026.android.core.connection.LockHolder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -10,6 +11,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
@@ -33,7 +35,8 @@ class DownloadManagerTest {
     private lateinit var srv: RangeServer
     private lateinit var scope: CoroutineScope
     private val dao = MemDownloadDao()
-    private val lock = ConnectionLock()
+    private val locks = ConnectionLocks()
+    private val lock = locks.of(0)
     private val network = MutableStateFlow(true)
     private lateinit var mgr: DownloadManager
 
@@ -41,7 +44,7 @@ class DownloadManagerTest {
         srv = RangeServer(data)
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         mgr = DownloadManager(
-            dao = dao, lock = lock, downloader = BlockDownloader(OkHttpClient(), blockBytes = 16_000),
+            dao = dao, locks = locks, downloader = BlockDownloader(OkHttpClient(), blockBytes = 16_000),
             urlFor = { srv.url() }, root = { tmp.root }, networkAllowed = network, scope = scope,
         )
         mgr.start()
@@ -92,6 +95,36 @@ class DownloadManagerTest {
         assertFalse("resumed, not restarted: $resumeRange", resumeRange.startsWith("bytes=0-"))
     }
 
+    @Test fun `a provider playing does not hold up another provider's download`(): Unit = runBlocking {
+        // Provider 0 plays; its item waits. An item of provider 1 added afterwards starts.
+        val playing = lock.acquire(LockHolder.PLAYBACK)
+        val a = mgr.enqueue(movie(1, "Dune"))
+        delay(200)
+        assertEquals(DownloadStatus.QUEUED, dao.get(a)!!.status)
+        val other = io.tv2026.android.core.data.ProviderIds.global(1, 7)
+        val b = mgr.enqueue(movie(other, "Arrival"))
+        awaitStatus(b, DownloadStatus.COMPLETED)
+        assertEquals(DownloadStatus.QUEUED, dao.get(a)!!.status)
+        // Provider 1's lock asking to yield doesn't touch a transfer of provider 0.
+        lock.release(playing)
+        awaitStatus(a, DownloadStatus.COMPLETED)
+    }
+
+    @Test fun `a preemption from another provider is ignored`(): Unit = runBlocking {
+        srv.throttleBytesPer10ms = 2_000
+        val id = mgr.enqueue(movie())
+        awaitStatus(id, DownloadStatus.DOWNLOADING)
+        // Provider 1: a download holds it (none here, so take it as one) and the player queues.
+        val l1 = locks.of(1)
+        val d = l1.acquire(LockHolder.DOWNLOAD)
+        val waiting = launch { l1.release(l1.acquire(LockHolder.PLAYBACK)) }
+        delay(200)
+        assertEquals(DownloadStatus.DOWNLOADING, dao.get(id)!!.status)
+        l1.release(d); waiting.join()
+        srv.throttleBytesPer10ms = 0
+        awaitStatus(id, DownloadStatus.COMPLETED)
+    }
+
     @Test fun `pause keeps the part and resume completes it`() = runBlocking {
         srv.throttleBytesPer10ms = 2_000
         val id = mgr.enqueue(movie())
@@ -137,7 +170,7 @@ class DownloadManagerTest {
     @Test fun `not enough space fails before downloading`() = runBlocking {
         scope.cancel()
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        mgr = DownloadManager(dao, lock, BlockDownloader(OkHttpClient(), 16_000), { srv.url() }, { tmp.root }, network, scope, freeSpace = { 1_000 })
+        mgr = DownloadManager(dao, locks, BlockDownloader(OkHttpClient(), 16_000), { srv.url() }, { tmp.root }, network, scope, freeSpace = { 1_000 })
         mgr.start()
         val id = mgr.enqueue(movie())
         val row = awaitStatus(id, DownloadStatus.FAILED)

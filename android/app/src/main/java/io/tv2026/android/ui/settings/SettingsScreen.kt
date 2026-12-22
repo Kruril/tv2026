@@ -1,10 +1,10 @@
 package io.tv2026.android.ui.settings
 
-import kotlinx.coroutines.async
 import io.tv2026.android.ui.common.rememberTvField
 import io.tv2026.android.ui.common.tvTextField
 import io.tv2026.android.ui.common.tvKeyboard
 import io.tv2026.android.ui.common.tvFocus
+import io.tv2026.android.ui.common.tvInitialFocus
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -40,7 +40,8 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.tv2026.android.core.data.CatalogRepository
 import io.tv2026.android.core.model.AccountInfo
-import io.tv2026.android.core.model.XtreamCredentials
+import io.tv2026.android.core.security.ProviderInfo
+import androidx.compose.runtime.remember
 import io.tv2026.android.ui.common.appContainer
 import io.tv2026.android.ui.common.factory
 import io.tv2026.android.ui.common.userMessage
@@ -59,14 +60,21 @@ data class SettingsUiState(
     val error: String? = null,
 )
 
-class SettingsViewModel(private val repo: CatalogRepository) : ViewModel() {
+class SettingsViewModel(
+    private val repo: CatalogRepository,
+    private val updater: io.tv2026.android.core.data.CatalogUpdater,
+) : ViewModel() {
     val credentials = repo.credentials
+    val providers = repo.providers
     val vodCount = repo.vodCount()
     val seriesCount = repo.seriesCount()
     val liveCount = repo.liveCount()
 
     private val _state = MutableStateFlow(SettingsUiState())
     val state: StateFlow<SettingsUiState> = _state.asStateFlow()
+
+    // Subscription ends shown under each provider: refreshed each time Réglages opens.
+    init { viewModelScope.launch { repo.refreshExpiries() } }
 
     private fun run(label: String, block: suspend () -> Unit) {
         if (_state.value.busy != null) return
@@ -82,34 +90,36 @@ class SettingsViewModel(private val repo: CatalogRepository) : ViewModel() {
         }
     }
 
-    fun save(baseUrl: String, username: String, password: String) = run("Vérification…") {
-        val info = repo.saveCredentials(XtreamCredentials(normalizeUrl(baseUrl), username.trim(), password))
+    /** [id] null: a new provider. [onDone] after a successful check (closes the form). */
+    fun save(id: Int?, name: String, baseUrl: String, username: String, password: String, onDone: () -> Unit) = run("Vérification…") {
+        val info = repo.saveProvider(id, name, normalizeUrl(baseUrl), username.trim(), password)
         _state.update { it.copy(account = info, message = "Connexion réussie. Lancez « Tout mettre à jour ».") }
+        onDone()
     }
 
-    fun test() = run("Test de la connexion…") {
-        val info = repo.testConnection()
-        _state.update { it.copy(account = info, message = "Connexion OK.") }
+    fun test(id: Int, name: String) = run("Test de « $name »…") {
+        val info = repo.testConnection(id)
+        _state.update { it.copy(account = info, message = "« $name » : connexion OK.") }
+    }
+
+    fun remove(id: Int, name: String) = run("Suppression de « $name »…") {
+        repo.removeProvider(id)
+        _state.update { it.copy(account = null, message = "« $name » supprimé.") }
+    }
+
+    fun setMain(id: Int, name: String) = run("Regroupement des versions…") {
+        repo.setMainProvider(id)
+        _state.update { it.copy(message = "« $name » est le fournisseur principal.") }
     }
 
     fun refreshAll() = run("Mise à jour…") {
         _state.update { it.copy(busy = "Films, séries et chaînes…") }
-        // Films (the big one) alongside séries then Direct: their downloads overlap the film
-        // grouping instead of waiting for it. Two lists at most in memory at once.
-        val (vod, rest) = kotlinx.coroutines.coroutineScope {
-            val vod = async { repo.refreshVod() }
-            val rest = async { repo.refreshSeries() to repo.refreshLive() }
-            vod.await() to rest.await()
-        }
-        val (series, live) = rest
+        val r = updater.updateAll()
         _state.update {
-            it.copy(message = "${vod.items} films, ${series.items} séries, ${live.items} chaînes mis à jour.")
+            val done = "${r.films} films, ${r.series} séries, ${r.channels} chaînes mis à jour."
+            if (r.failed.isEmpty()) it.copy(message = done)
+            else it.copy(error = "$done Injoignable : ${r.failed.joinToString(", ")} (son catalogue précédent est gardé).")
         }
-    }
-
-    fun signOut() {
-        repo.clearCredentials()
-        _state.value = SettingsUiState(message = "Identifiants supprimés.")
     }
 
     private fun normalizeUrl(raw: String): String {
@@ -121,16 +131,13 @@ class SettingsViewModel(private val repo: CatalogRepository) : ViewModel() {
 @Composable
 fun SettingsScreen() {
     val container = appContainer()
-    val vm: SettingsViewModel = viewModel(factory = factory { SettingsViewModel(container.catalog) })
+    val vm: SettingsViewModel = viewModel(factory = factory { SettingsViewModel(container.catalog, container.updater) })
     val creds by vm.credentials.collectAsStateWithLifecycle()
     val state by vm.state.collectAsStateWithLifecycle()
     val vod by vm.vodCount.collectAsStateWithLifecycle(0)
     val series by vm.seriesCount.collectAsStateWithLifecycle(0)
     val live by vm.liveCount.collectAsStateWithLifecycle(0)
 
-    var baseUrl by rememberSaveable(creds.baseUrl) { mutableStateOf(creds.baseUrl ?: "") }
-    var username by rememberSaveable(creds.username) { mutableStateOf(creds.username ?: "") }
-    var password by rememberSaveable { mutableStateOf("") }
     val busy = state.busy != null
 
     Column(
@@ -139,42 +146,8 @@ fun SettingsScreen() {
     ) {
         Text("Réglages", style = MaterialTheme.typography.headlineSmall)
 
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Fournisseur Xtream Codes", style = MaterialTheme.typography.titleMedium)
-                val urlField = rememberTvField()
-                OutlinedTextField(
-                    baseUrl, { baseUrl = it }, Modifier.fillMaxWidth().tvTextField(urlField), readOnly = urlField.readOnly,
-                    label = { Text("URL du serveur (ex. http://panel.exemple:8080)") }, singleLine = true,
-                    keyboardOptions = tvKeyboard(KeyboardOptions(keyboardType = KeyboardType.Uri)), enabled = !busy,
-                )
-                val userField = rememberTvField()
-                OutlinedTextField(
-                    username, { username = it }, Modifier.fillMaxWidth().tvTextField(userField), readOnly = userField.readOnly,
-                    label = { Text("Nom d'utilisateur") }, singleLine = true, keyboardOptions = tvKeyboard(), enabled = !busy,
-                )
-                val passField = rememberTvField()
-                OutlinedTextField(
-                    password, { password = it }, Modifier.fillMaxWidth().tvTextField(passField), readOnly = passField.readOnly,
-                    label = { Text("Mot de passe") },
-                    singleLine = true, visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = tvKeyboard(KeyboardOptions(keyboardType = KeyboardType.Password)), enabled = !busy,
-                )
-                Text(
-                    "Le mot de passe est chiffré sur l'appareil (Android Keystore).",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val canSave = baseUrl.isNotBlank() && username.isNotBlank() && password.isNotEmpty()
-                    Button(onClick = { vm.save(baseUrl, username, password); password = "" }, enabled = !busy && canSave, modifier = Modifier.tvFocus(androidx.compose.foundation.shape.RoundedCornerShape(50), 1.05f)) {
-                        Text("Enregistrer et tester")
-                    }
-                    if (creds.configured) {
-                        OutlinedButton(onClick = vm::test, enabled = !busy, modifier = Modifier.tvFocus(androidx.compose.foundation.shape.RoundedCornerShape(50), 1.05f)) { Text("Tester") }
-                    }
-                }
-            }
-        }
+        ProvidersCard(vm, busy)
+        HouseholdCard()
 
         if (state.busy != null || state.message != null || state.error != null) {
             Card(Modifier.fillMaxWidth()) {
@@ -199,18 +172,24 @@ fun SettingsScreen() {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Catalogue local", style = MaterialTheme.typography.titleMedium)
                     Text("$vod films · $series séries · $live chaînes")
-                    Button(onClick = vm::refreshAll, enabled = !busy, modifier = Modifier.tvFocus(androidx.compose.foundation.shape.RoundedCornerShape(50), 1.05f)) { Text("Tout mettre à jour") }
+                    val updating by container.updater.running.collectAsStateWithLifecycle()
+                    val lastAt by container.updater.lastAt.collectAsStateWithLifecycle()
+                    Text(
+                        when {
+                            updating -> "Mise à jour du catalogue…"
+                            lastAt == 0L -> "Pas encore mis à jour depuis cette version."
+                            else -> "Dernière mise à jour : ${sinceLabel(lastAt)}"
+                        },
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Button(onClick = vm::refreshAll, modifier = Modifier.tvFocus(androidx.compose.foundation.shape.RoundedCornerShape(50), 1.05f)) { Text("Tout mettre à jour") }
+                    AutoUpdateChoice()
                 }
             }
             PlayerSettingsCard()
             DisplaySettingsCard()
             TmdbSettingsCard()
             DownloadSettingsCard()
-            // Indented under the cards' content: at the column edge, "left" from a field above went
-            // to this button (further left) instead of the side menu.
-            TextButton(onClick = vm::signOut, enabled = !busy, modifier = Modifier.padding(start = 24.dp).tvFocus(androidx.compose.foundation.shape.RoundedCornerShape(50), 1.05f)) {
-                Text("Supprimer les identifiants", color = MaterialTheme.colorScheme.error)
-            }
         }
 
         Text(
@@ -218,6 +197,139 @@ fun SettingsScreen() {
                 "Vous êtes responsable de disposer des droits sur les contenus auxquels vous accédez.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    }
+}
+
+/**
+ * The providers: each one's name, address and user; edit, test, make main, remove; add one.
+ * Their titles share one catalogue (copies grouped as versions).
+ */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun ProvidersCard(vm: SettingsViewModel, busy: Boolean) {
+    val providers by vm.providers.collectAsStateWithLifecycle()
+    /** null: no form; NEW: adding; else the id being edited. */
+    var editing by rememberSaveable { mutableStateOf<Int?>(null) }
+    var confirmRemove by remember { mutableStateOf<ProviderInfo?>(null) }
+    // TV: the form replaces the button that opened it, and goes away when closed: the focus is
+    // put on its first field, then back on that button (else it falls to the side menu).
+    var refocus by remember { mutableStateOf<Int?>(null) }
+    fun close() { refocus = editing; editing = null }
+    val pill = androidx.compose.foundation.shape.RoundedCornerShape(50)
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(if (providers.size > 1) "Fournisseurs Xtream Codes" else "Fournisseur Xtream Codes", style = MaterialTheme.typography.titleMedium)
+            if (providers.size > 1) Text(
+                "Leurs films et séries forment un seul catalogue ; un titre présent chez plusieurs apparaît une fois, " +
+                    "avec ses versions. À qualité égale, la version du fournisseur principal passe en premier.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            providers.forEach { p ->
+                if (editing == p.id) {
+                    ProviderForm(p, busy, onSave = { n, u, user, pass -> vm.save(p.id, n, u, user, pass) { close() } }, onCancel = { close() })
+                    return@forEach
+                }
+                Column(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                    Text(
+                        p.name + if (p.main && providers.size > 1) " · principal" else "",
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Text(
+                        "${p.baseUrl.removePrefix("http://").removePrefix("https://")} · ${p.username}",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    p.expiresAt?.let { ExpiryLine(it) }
+                    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        TextButton({ editing = p.id }, enabled = editing == null, modifier = Modifier.tvInitialFocus(refocus == p.id) { refocus = null }.tvFocus(pill, 1.05f)) { Text("Modifier") }
+                        TextButton({ vm.test(p.id, p.name) }, modifier = Modifier.tvFocus(pill, 1.05f)) { Text("Tester") }
+                        if (!p.main && providers.size > 1) TextButton({ vm.setMain(p.id, p.name) }, modifier = Modifier.tvFocus(pill, 1.05f)) { Text("Rendre principal") }
+                        TextButton({ confirmRemove = p }, modifier = Modifier.tvFocus(pill, 1.05f)) {
+                            Text("Supprimer", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
+            }
+            when {
+                editing == NEW || providers.isEmpty() -> ProviderForm(
+                    null, busy,
+                    onSave = { n, u, user, pass -> vm.save(null, n, u, user, pass) { close() } },
+                    onCancel = if (providers.isEmpty()) null else ({ close() }),
+                    focusFirst = editing == NEW,
+                    defaultName = if (providers.isEmpty()) "Fournisseur" else "Fournisseur ${providers.size + 1}",
+                )
+                editing == null -> OutlinedButton({ editing = NEW }, modifier = Modifier.tvInitialFocus(refocus == NEW) { refocus = null }.tvFocus(pill, 1.05f)) {
+                    Text("Ajouter un fournisseur")
+                }
+            }
+        }
+    }
+    confirmRemove?.let { p ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { confirmRemove = null },
+            title = { Text("Supprimer « ${p.name} » ?") },
+            text = { Text("Ses identifiants sont effacés et ses films, séries et chaînes retirés du catalogue. Vos téléchargements restent sur l'appareil.") },
+            confirmButton = {
+                TextButton({ confirmRemove = null; vm.remove(p.id, p.name) }, modifier = Modifier.tvFocus(pill, 1.05f)) {
+                    Text("Supprimer", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = { TextButton({ confirmRemove = null }, modifier = Modifier.tvFocus(pill, 1.05f)) { Text("Annuler") } },
+        )
+    }
+}
+
+private const val NEW = -1
+
+/** Add ([p] null) or edit a provider. Editing: an empty password keeps the stored one. */
+@Composable
+private fun ProviderForm(
+    p: ProviderInfo?, busy: Boolean,
+    onSave: (name: String, baseUrl: String, username: String, password: String) -> Unit,
+    onCancel: (() -> Unit)?,
+    defaultName: String = "",
+    /** Opened by a button (TV: the focus goes to the first field). */
+    focusFirst: Boolean = p != null,
+) {
+    var name by rememberSaveable(p?.id) { mutableStateOf(p?.name ?: defaultName) }
+    var baseUrl by rememberSaveable(p?.id) { mutableStateOf(p?.baseUrl ?: "") }
+    var username by rememberSaveable(p?.id) { mutableStateOf(p?.username ?: "") }
+    var password by rememberSaveable(p?.id) { mutableStateOf("") }
+    val pill = androidx.compose.foundation.shape.RoundedCornerShape(50)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        val nameField = rememberTvField()
+        OutlinedTextField(
+            name, { name = it }, Modifier.fillMaxWidth().tvInitialFocus(focusFirst).tvTextField(nameField), readOnly = nameField.readOnly,
+            label = { Text("Nom (affiché dans les versions)") }, singleLine = true, keyboardOptions = tvKeyboard(), enabled = !busy,
+        )
+        val urlField = rememberTvField()
+        OutlinedTextField(
+            baseUrl, { baseUrl = it }, Modifier.fillMaxWidth().tvTextField(urlField), readOnly = urlField.readOnly,
+            label = { Text("URL du serveur (ex. http://panel.exemple:8080)") }, singleLine = true,
+            keyboardOptions = tvKeyboard(KeyboardOptions(keyboardType = KeyboardType.Uri)), enabled = !busy,
+        )
+        val userField = rememberTvField()
+        OutlinedTextField(
+            username, { username = it }, Modifier.fillMaxWidth().tvTextField(userField), readOnly = userField.readOnly,
+            label = { Text("Nom d'utilisateur") }, singleLine = true, keyboardOptions = tvKeyboard(), enabled = !busy,
+        )
+        val passField = rememberTvField()
+        OutlinedTextField(
+            password, { password = it }, Modifier.fillMaxWidth().tvTextField(passField), readOnly = passField.readOnly,
+            label = { Text(if (p == null) "Mot de passe" else "Mot de passe (vide : inchangé)") },
+            singleLine = true, visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = tvKeyboard(KeyboardOptions(keyboardType = KeyboardType.Password)), enabled = !busy,
+        )
+        Text(
+            "Le mot de passe est chiffré sur l'appareil (Android Keystore).",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val canSave = baseUrl.isNotBlank() && username.isNotBlank() && (p != null || password.isNotEmpty())
+            Button(onClick = { onSave(name, baseUrl, username, password); password = "" }, enabled = canSave, modifier = Modifier.tvFocus(pill, 1.05f)) {
+                Text("Enregistrer et tester")
+            }
+            onCancel?.let { OutlinedButton(it, modifier = Modifier.tvFocus(pill, 1.05f)) { Text("Annuler") } }
+        }
     }
 }
 
@@ -231,24 +343,25 @@ private fun TmdbSettingsCard() {
     var message by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Tendances (TMDB)", style = MaterialTheme.typography.titleMedium)
+            Text("TMDB : tendances et genres", style = MaterialTheme.typography.titleMedium)
             Text(
-                "Affiche dans l'Accueil les films et séries tendance de la semaine présents dans votre catalogue. " +
-                    "Créez une clé gratuite sur themoviedb.org (Paramètres › API). Seule la liste publique des " +
-                    "tendances est téléchargée ; rien de votre catalogue ni de vos identifiants n'est envoyé.",
+                "Affiche dans l'Accueil les films et séries tendance de la semaine présents dans votre catalogue, " +
+                    "et permet de filtrer Films et Séries par genre (Action, Comédie…). Créez une clé gratuite sur " +
+                    "themoviedb.org (Paramètres › API). Pour trouver les genres, l'app envoie à TMDB le titre et " +
+                    "l'année de vos films et séries (ou leur numéro TMDB) ; jamais l'adresse du fournisseur ni vos identifiants.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             if (hasKey) {
                 Text("Clé enregistrée (chiffrée sur l'appareil).")
                 androidx.compose.foundation.layout.Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(enabled = !busy, onClick = {
+                    Button(onClick = {
                         busy = true; message = null
                         scope.launch {
                             message = home.refreshTrending(force = true).fold({ "Tendances mises à jour." }, { it.message })
                             busy = false
                         }
                     }, modifier = Modifier.tvFocus(androidx.compose.foundation.shape.RoundedCornerShape(50), 1.05f)) { Text("Actualiser") }
-                    TextButton(enabled = !busy, onClick = { scope.launch { home.clearTmdbKey(); message = null } }, modifier = Modifier.tvFocus(androidx.compose.foundation.shape.RoundedCornerShape(50), 1.05f)) {
+                    TextButton(onClick = { scope.launch { home.clearTmdbKey(); message = null } }, modifier = Modifier.tvFocus(androidx.compose.foundation.shape.RoundedCornerShape(50), 1.05f)) {
                         Text("Supprimer la clé", color = MaterialTheme.colorScheme.error)
                     }
                 }
@@ -264,7 +377,7 @@ private fun TmdbSettingsCard() {
                     busy = true; message = null
                     scope.launch {
                         home.saveTmdbKey(key).fold(
-                            { key = ""; message = "Clé valide. Les tendances sont dans l'Accueil." },
+                            { key = ""; message = "Clé valide. Les tendances sont dans l'Accueil ; les genres se préparent en arrière-plan." },
                             { message = it.message ?: "Vérification impossible." },
                         )
                         busy = false
@@ -298,6 +411,37 @@ private fun DisplaySettingsCard() {
             )
         }
     }
+}
+
+/** "il y a 3 h", "il y a 2 j"… */
+internal fun sinceLabel(at: Long): String {
+    val min = ((System.currentTimeMillis() - at) / 60_000).coerceAtLeast(0)
+    return when {
+        min < 1 -> "à l'instant"
+        min < 60 -> "il y a $min min"
+        min < 48 * 60 -> "il y a ${min / 60} h"
+        else -> "il y a ${min / (24 * 60)} j"
+    }
+}
+
+@Composable
+private fun AutoUpdateChoice() {
+    val settings = appContainer().settings
+    val current by settings.autoUpdateHours.collectAsStateWithLifecycle()
+    Text("Mise à jour automatique", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
+    listOf(0 to "Désactivée", 6 to "Toutes les 6 h", 12 to "Toutes les 12 h", 24 to "Toutes les 24 h").forEach { (h, label) ->
+        androidx.compose.foundation.layout.Row(
+            Modifier.fillMaxWidth().tvFocus(zoom = 1f).selectable(h == current) { settings.setAutoUpdateHours(h) },
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+        ) {
+            androidx.compose.material3.RadioButton(h == current, onClick = { settings.setAutoUpdateHours(h) })
+            Text(label)
+        }
+    }
+    Text(
+        "Pendant que l'application est ouverte, jamais pendant une vidéo.",
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
 
 @Composable
@@ -347,6 +491,32 @@ private fun DownloadSettingsCard() {
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+    }
+}
+
+/** "Abonnement : jusqu'au 3 juillet 2027" — in red from two weeks before the end. */
+@Composable
+private fun ExpiryLine(expiresAt: Long) {
+    val text = expiryText(expiresAt, System.currentTimeMillis())
+    val soon = expiresAt != ProviderInfo.UNLIMITED && expiresAt * 1000 - System.currentTimeMillis() < EXPIRY_WARNING_MS
+    Text(
+        text, style = MaterialTheme.typography.bodySmall,
+        color = if (soon) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+private const val EXPIRY_WARNING_MS = 14L * 24 * 3600 * 1000
+
+internal fun expiryText(expiresAt: Long, nowMs: Long): String {
+    if (expiresAt == ProviderInfo.UNLIMITED) return "Abonnement : sans date de fin"
+    val date = DateFormat.getDateInstance(DateFormat.LONG, java.util.Locale.FRENCH).format(Date(expiresAt * 1000))
+    val leftMs = expiresAt * 1000 - nowMs
+    val days = (leftMs / (24 * 3600 * 1000L)).toInt()
+    return when {
+        leftMs <= 0 -> "Abonnement expiré le $date"
+        days == 0 -> "Abonnement : expire aujourd'hui ($date)"
+        leftMs < EXPIRY_WARNING_MS -> "Abonnement : expire dans $days jour${if (days > 1) "s" else ""} ($date)"
+        else -> "Abonnement : jusqu'au $date"
     }
 }
 

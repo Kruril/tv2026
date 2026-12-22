@@ -10,16 +10,24 @@ import io.tv2026.android.core.settings.AppSettings
 import okhttp3.OkHttpClient
 import java.io.File
 import java.util.concurrent.TimeUnit
-import io.tv2026.android.core.connection.ConnectionLock
+import io.tv2026.android.core.connection.ConnectionLocks
 import io.tv2026.android.core.data.CatalogRepository
+import io.tv2026.android.core.data.CatalogUpdater
+import io.tv2026.android.core.data.CastRepository
+import io.tv2026.android.core.data.GenreIndexer
 import io.tv2026.android.core.data.HomeRepository
 import io.tv2026.android.core.data.RoomProgressStore
+import io.tv2026.android.core.data.episodeAfter
+import io.tv2026.android.core.data.playRequest
 import io.tv2026.android.core.security.TmdbKeyStore
+import io.tv2026.android.core.net.TmdbClient
 import io.tv2026.android.core.db.AppDatabase
-import io.tv2026.android.core.security.CredentialStore
+import io.tv2026.android.core.security.ProviderStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.map
 
 /**
  * Manual dependency container (kept deliberately small; can move to Hilt once
@@ -29,18 +37,63 @@ class AppContainer(context: Context) {
     /** Process-wide scope for work that must outlive a screen (e.g. final progress save). */
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val database: AppDatabase = AppDatabase.build(context)
-    val credentialStore = CredentialStore(context)
+    val providerStore = ProviderStore(context)
     /** THE single-connection lock: shared by the player and (phase 4) the download engine. */
-    val connectionLock = ConnectionLock()
-    val catalog = CatalogRepository(database.catalogDao(), credentialStore)
-    val progress = RoomProgressStore(database.progressDao())
+    /** One per provider: each limits its own connections. */
+    val connectionLocks = ConnectionLocks()
+    val catalog = CatalogRepository(database.catalogDao(), providerStore)
+    /** "Ma liste": films and series put aside, first in Accueil. */
+    val myList = io.tv2026.android.core.data.MyList(database.myListDao(), database.catalogDao())
+    val progress = RoomProgressStore(
+        database.progressDao(),
+        nextEpisode = { req ->
+            req.parentId?.let { id -> catalog.seriesInfoCached(id).let { info -> info.episodeAfter(req.id)?.let(info::playRequest) } }
+        },
+        onStarted = myList::started,
+    )
     val tmdbKey = TmdbKeyStore(context)
+    /**
+     * Debuggable builds only: a local fake TMDB for emulator tests (shared pref "dev" →
+     * "tmdbBase"). Release builds always use the real TMDB.
+     */
+    private val tmdbBase: String? =
+        if (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0)
+            context.getSharedPreferences("dev", Context.MODE_PRIVATE).getString("tmdbBase", null)
+        else null
+    private val tmdbClient: (String) -> TmdbClient = { key -> tmdbBase?.let { TmdbClient(key, it) } ?: TmdbClient(key) }
     val home = HomeRepository(
         database.progressDao(), database.catalogDao(), database.trendingDao(), tmdbKey,
-        context.getSharedPreferences("tmdb_cache", Context.MODE_PRIVATE),
+        context.getSharedPreferences("tmdb_cache", Context.MODE_PRIVATE), clientFactory = tmdbClient,
+        providers = catalog.providers.map { list -> list.mapTo(HashSet()) { it.id } },
     )
     val settings = AppSettings(context)
+    /** TMDB genres of the catalogue's titles: with a key, after each update and at start-up. */
+    val genres = GenreIndexer(database.genreDao(), tmdbKey, appScope, clientFactory = tmdbClient)
+    /** Actors of a title and the titles of an actor (TMDB). */
+    val cast = CastRepository(database.castDao(), database.catalogDao(), tmdbKey, tmdbClient)
+    /** New episodes of the series being followed: checked after each update. */
+    val newEpisodes = io.tv2026.android.core.data.NewEpisodes(database.newEpisodesDao(), database.progressDao(), catalog::seriesInfo)
+    init {
+        // Unchanged series aren't asked again: only after an upgrade that reset them (see
+        // MIGRATION_12_13) does this ask the provider, so new episodes are right at once.
+        appScope.launch { runCatching { newEpisodes.check() } }
+    }
+    val updater = CatalogUpdater(
+        catalog, context.getSharedPreferences("catalog_meta", Context.MODE_PRIVATE), appScope,
+        afterUpdate = {
+            cast.clearCaches()
+            appScope.launch { runCatching { myList.refreshGroups() } }
+            genres.start()
+            appScope.launch { runCatching { newEpisodes.check() } }
+        },
+    )
     val network = NetworkMonitor(context, settings.wifiOnly, appScope)
+    /** The household's devices kept in step (Réglages › Appareils de la maison). */
+    val sync = io.tv2026.android.core.sync.SyncManager(
+        context, appScope, database, io.tv2026.android.core.sync.SyncPrefs(context),
+        catalog, providerStore, settings, tmdbKey, updater = { updater }, myList = { myList },
+        localNetwork = network.local,
+    )
 
     /** Downloads land in app-specific storage (no permission; removed with the app). */
     val downloadRoot: File =
@@ -48,7 +101,7 @@ class AppContainer(context: Context) {
 
     val downloads = DownloadManager(
         dao = database.downloadDao(),
-        lock = connectionLock,
+        locks = connectionLocks,
         downloader = BlockDownloader(downloadHttp()),
         urlFor = catalog::downloadUrl,
         root = { downloadRoot },
@@ -56,6 +109,24 @@ class AppContainer(context: Context) {
         scope = appScope,
         log = { Log.i("tv2026.dl", it) },
     )
+
+    init {
+        // A provider removed (here, or on another device of the household): its unfinished
+        // downloads, genre lookups of titles gone, and the matches kept in memory go too.
+        appScope.launch {
+            var known = catalog.providers.value.map { it.id }.toSet()
+            catalog.providers.collect { list ->
+                val now = list.map { it.id }.toSet()
+                val gone = known - now
+                known = now
+                if (gone.isEmpty()) return@collect
+                for (p in gone) runCatching { downloads.dropProvider(p) }
+                cast.clearCaches()
+                runCatching { database.genreDao().prune() }
+            }
+        }
+        appScope.launch { tmdbKey.changes.collect { cast.clearCaches() } }
+    }
 
     private fun downloadHttp(): OkHttpClient =
         OkHttpClient.Builder()

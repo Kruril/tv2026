@@ -25,7 +25,15 @@ data class ProgressEntity(
     /** Series id of an episode. */
     @ColumnInfo(name = "parent_id") val parentId: Long? = null,
     val image: String? = null,
-)
+    /**
+     * Watched to the end: kept so the card stays in "en cours" until removed by hand.
+     * Never a resume point (playing it again starts from the beginning).
+     */
+    @ColumnInfo(defaultValue = "0") val finished: Boolean = false,
+) {
+    /** Actually started and not finished: has a position to resume from. */
+    val resumable: Boolean get() = !finished && positionMs > 0
+}
 
 /** A film or episode watched to the end (≥ 95 %, or "next episode" near the end). */
 @Entity(tableName = "watched", primaryKeys = ["kind", "media_id"], indices = [androidx.room.Index("parent_id")])
@@ -63,6 +71,10 @@ abstract class ProgressDao {
     /** Watched episodes of a series, most recent first. */
     @Query("SELECT * FROM watched WHERE kind = 'EPISODE' AND parent_id = :seriesId ORDER BY watched_at DESC")
     abstract fun observeWatchedEpisodes(seriesId: Long): Flow<List<WatchedEntity>>
+
+    /** "Retirer" on a series in "en cours": every started episode of it, not just the latest. */
+    @Query("DELETE FROM progress WHERE kind = 'EPISODE' AND parent_id = :seriesId")
+    abstract suspend fun deleteSeriesEpisodes(seriesId: Long)
 
     /** After an episode is finished: the older episodes of that series are done too. */
     @Query("DELETE FROM progress WHERE kind = 'EPISODE' AND parent_id = :seriesId AND updated_at <= :before")

@@ -24,6 +24,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -80,6 +81,86 @@ class PageFocus {
 
     /** null when the page has nothing to focus. */
     fun target(): androidx.compose.ui.focus.FocusRequester? = last ?: elements.firstOrNull()
+
+    // Back from a detail page: the page is composed anew, the focus must go back to the
+    // card that was opened ([tvReturnFocus]), not to the side menu.
+    internal var lastKey: String? = null
+    internal var returnKey by mutableStateOf<String?>(null)
+    /** Bumped by [arm]: only cards composed after it (the page coming back) take the focus. */
+    internal var armCount = 0
+
+    /** Before opening a detail page from this page. */
+    fun arm() { returnKey = lastKey; armCount++ }
+
+    /** Entering the page from the menu: its own rule applies (where the focus was, or the top). */
+    fun disarm() { returnKey = null }
+}
+
+/**
+ * TV, on a card that opens a detail page: coming back from that page puts the focus back on
+ * it. [key]: unique within the page.
+ */
+fun Modifier.tvReturnFocus(key: Any): Modifier = composed {
+    val page = LocalPageFocus.current
+    if (!LocalTvMode.current || page == null) return@composed this
+    val k = key.toString()
+    val me = remember { androidx.compose.ui.focus.FocusRequester() }
+    val born = remember { page.armCount }
+    var focused by remember { mutableStateOf(false) }
+    val mine = page.returnKey == k && born == page.armCount
+    LaunchedEffect(mine) {
+        if (!mine) return@LaunchedEffect
+        // The card may not be placed yet (list restoring its position): retry for 2 s.
+        val deadline = System.nanoTime() + 2_000_000_000L
+        while (!focused && page.returnKey == k && System.nanoTime() < deadline) {
+            runCatching { me.requestFocus() }
+            androidx.compose.runtime.withFrameNanos { }
+        }
+        if (page.returnKey == k) page.returnKey = null
+    }
+    this.focusRequester(me).onFocusChanged {
+        focused = it.hasFocus
+        if (it.hasFocus) {
+            page.lastKey = k
+            if (page.returnKey == k && born == page.armCount) page.returnKey = null
+        }
+    }
+}
+
+/**
+ * Focuses this element once when it appears, if [enabled] (TV only): a choice list opens
+ * on the current choice. Retries for 1 s because a dialog's window and a lazy list's items
+ * may not be ready on the first frame.
+ *
+ * In a lazy list, an item scrolled away and back is composed anew and would take the focus
+ * again (going up a grid jumped to its first poster): [onDone] is called once it has the
+ * focus, for the caller to turn [enabled] off. The modifier keeps the same shape either way,
+ * so turning it off doesn't disturb the focus.
+ */
+fun Modifier.tvInitialFocus(enabled: Boolean, onDone: (() -> Unit)? = null): Modifier = composed {
+    if (!LocalTvMode.current) return@composed this
+    val me = remember { androidx.compose.ui.focus.FocusRequester() }
+    var focused by remember { mutableStateOf(false) }
+    /** A key pressed here: the user has taken over, the focus is never pulled back. */
+    var acted by remember { mutableStateOf(false) }
+    LaunchedEffect(enabled) {
+        // Already focused when turned on (the card just clicked): nothing to do, and [onDone]
+        // must not undo what the caller just set (where to come back to).
+        if (!enabled || focused) return@LaunchedEffect
+        acted = false
+        // For the whole second, not just until the first success: the element that opened this
+        // one may vanish meanwhile (a button replaced by a form) and the focus fall elsewhere.
+        val deadline = System.nanoTime() + 1_000_000_000L
+        var got = false
+        while (!acted && System.nanoTime() < deadline) {
+            if (!focused) runCatching { me.requestFocus() } else got = true
+            androidx.compose.runtime.withFrameNanos { }
+        }
+        if (got || focused) onDone?.invoke()
+    }
+    this.focusRequester(me)
+        .onFocusChanged { focused = it.hasFocus }
+        .onPreviewKeyEvent { if (it.type == KeyEventType.KeyDown) acted = true; false }
 }
 
 /** Provided around the pages of the tabs (not the side menu, not detail pages). */
@@ -156,22 +237,48 @@ fun Modifier.tvTextField(field: TvField): Modifier = composed {
         .onFocusChanged { if (!it.isFocused) field.editing = false }
         .onPreviewKeyEvent { e ->
             val handled = e.key in TV_FIELD_KEYS
-            // Releases are swallowed too, so the field never reacts to half a key press.
-            if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent handled
+            if (!handled) return@onPreviewKeyEvent false
+            val arrow = e.key in TV_ARROWS
+            // Arrows handed over by the open keyboard (Gboard after its microphone): they belong
+            // to the text, left/right move the cursor to correct it. Never leave the field (nor
+            // close the keyboard) on them: Gboard, losing its window in the middle of a press,
+            // never sees the release and repeats the arrow forever. Back closes the keyboard,
+            // then the arrows leave the field as usual.
+            if (arrow && field.editing && e.fromSoftKeyboard) return@onPreviewKeyEvent false
+            // While typing, the keyboard (Gboard) hands the arrows over to the app (after its
+            // microphone, notably), repeating them itself while the key is held. Leaving the
+            // field on the press closed the keyboard before the release: Gboard never saw it and
+            // kept sending "left" 20 times a second, to the whole box. So while typing, the
+            // field is left on the release, once the keyboard has seen the whole press; its own
+            // repeats are ignored.
+            val onRelease = arrow && field.editing
+            val act = if (onRelease) e.type == KeyEventType.KeyUp else e.type == KeyEventType.KeyDown
+            // The other half of the press is swallowed, so the field never reacts to half a press.
+            if (!act || (onRelease && e.nativeKeyEvent.repeatCount > 0)) return@onPreviewKeyEvent true
+            if (onRelease) {
+                keyboard?.hide()
+                field.editing = false
+            }
             when (e.key) {
                 Key.DirectionDown -> focus.moveFocus(FocusDirection.Down)
                 Key.DirectionUp -> focus.moveFocus(FocusDirection.Up)
                 // Left/right reach the side menu and the field's ✕ / micro buttons.
                 Key.DirectionLeft -> focus.moveFocus(FocusDirection.Left)
                 Key.DirectionRight -> focus.moveFocus(FocusDirection.Right)
-                Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
+                else -> {
                     if (field.editing) keyboard?.show() else field.editing = true
-                    true
                 }
-                else -> false
             }
+            true
         }
+        // What the text did not use (up/down, left at the start…) must not move the focus either.
+        .onKeyEvent { e -> e.key in TV_ARROWS && field.editing && e.fromSoftKeyboard }
 }
+
+private val androidx.compose.ui.input.key.KeyEvent.fromSoftKeyboard: Boolean
+    get() = nativeKeyEvent.flags and android.view.KeyEvent.FLAG_SOFT_KEYBOARD != 0
+
+private val TV_ARROWS = setOf(Key.DirectionDown, Key.DirectionUp, Key.DirectionLeft, Key.DirectionRight)
 
 private val TV_FIELD_KEYS = setOf(
     Key.DirectionDown, Key.DirectionUp, Key.DirectionLeft, Key.DirectionRight,
@@ -195,23 +302,31 @@ fun Modifier.tvBackToTop(onBack: suspend () -> Unit): Modifier = composed {
 }
 
 /** Focus requesters of a lazy grid's composed items, by index (see [tvGridItem]). */
-class TvGridFocus {
+class TvGridFocus internal constructor(
+    /** Outlives the items: the one a move starts from may scroll away and be disposed mid-move. */
+    internal val scope: kotlinx.coroutines.CoroutineScope,
+) {
     internal val items = HashMap<Int, androidx.compose.ui.focus.FocusRequester>()
 }
 
 @Composable
-fun rememberTvGridFocus(): TvGridFocus = remember { TvGridFocus() }
+fun rememberTvGridFocus(): TvGridFocus {
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    return remember(scope) { TvGridFocus(scope) }
+}
 
 /**
  * TV, on the wrapper of a lazy grid item: up/down go exactly one row, same column. Compose's
  * own search picks the first card of the next row when that row is not composed yet (tall
  * posters: the next row is entirely below the screen). Not-yet-composed target: scroll one row,
- * then focus it. From the first row, "up" keeps the default (chips, search field).
+ * then focus it. From the first row, "up" keeps the default (chips, search field, a header).
+ * [first]: grid index of item 0, when full-width headers come before the items.
  */
 fun Modifier.tvGridItem(
     index: Int,
     state: androidx.compose.foundation.lazy.grid.LazyGridState,
     grid: TvGridFocus,
+    first: Int = 0,
 ): Modifier = composed {
     if (!LocalTvMode.current) return@composed this
     val me = remember { androidx.compose.ui.focus.FocusRequester() }
@@ -219,23 +334,24 @@ fun Modifier.tvGridItem(
         grid.items[index] = me
         onDispose { if (grid.items[index] === me) grid.items.remove(index) }
     }
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
     this.focusRequester(me).onPreviewKeyEvent { e ->
         val dir = when (e.key) { Key.DirectionDown -> 1; Key.DirectionUp -> -1; else -> 0 }
         if (dir == 0 || e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
         val info = state.layoutInfo
-        val visible = info.visibleItemsInfo
+        // Grid items only (not the headers), by their index among the items.
+        val visible = info.visibleItemsInfo.filter { it.index >= first }
         val cols = (visible.maxOfOrNull { it.column } ?: return@onPreviewKeyEvent false) + 1
+        val total = info.totalItemsCount - first
         var target = index + dir * cols
         if (target < 0) return@onPreviewKeyEvent false
-        if (target >= info.totalItemsCount) {
-            target = info.totalItemsCount - 1
+        if (target >= total) {
+            target = total - 1
             if (target / cols == index / cols) return@onPreviewKeyEvent true // already on the last row
         }
-        scope.launch {
+        grid.scope.launch {
             if (grid.items[target] == null) {
                 // One row further: an item's height plus the gap between rows.
-                val a = visible.firstOrNull { it.index == index }
+                val a = visible.firstOrNull { it.index == index + first }
                 val b = visible.firstOrNull { it.row == (a?.row ?: 0) + 1 } ?: visible.firstOrNull { it.row == (a?.row ?: 0) - 1 }
                 val stride = if (a != null && b != null) kotlin.math.abs(b.offset.y - a.offset.y) else (a?.size?.height ?: 0)
                 state.scrollBy((dir * stride).toFloat())
@@ -275,4 +391,41 @@ fun Modifier.tvSelectedChip(row: TvChipRow, selected: Boolean): Modifier {
     if (!selected) return this
     androidx.compose.runtime.DisposableEffect(row) { row.selectedShown = true; onDispose { row.selectedShown = false } }
     return this.focusRequester(row.selected)
+}
+
+/**
+ * TV: scrolling inside [content] only brings the focused element fully into view, with a
+ * margin for its zoom and outline, and no further. Compose's TV default puts every focused
+ * element at 30 % of the height: tall posters then hung below the screen edge (title cut
+ * off), and the list jumped on each move.
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+fun TvKeepFocusedVisible(content: @Composable () -> Unit) {
+    if (!LocalTvMode.current) return content()
+    val margin = with(androidx.compose.ui.platform.LocalDensity.current) { 12.dp.toPx() }
+    val spec = remember(margin) {
+        object : androidx.compose.foundation.gestures.BringIntoViewSpec {
+            override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
+                // The focused element is drawn 5 % larger (tvFocus zoom, from its centre) than
+                // the size given here.
+                val grow = size * 0.05f
+                val start = offset - margin - grow / 2
+                val end = offset + size + grow / 2 + margin - containerSize
+                return when {
+                    // Can't fit (poster about as tall as the screen): always keep its bottom (the
+                    // title) on screen. Not "whichever edge is out": once the bottom was aligned
+                    // the top was out, the next move aligned the top, and so on — a jump each move.
+                    end - start > containerSize -> end
+                    start < 0 -> start
+                    end > 0 -> end
+                    else -> 0f
+                }
+            }
+        }
+    }
+    androidx.compose.runtime.CompositionLocalProvider(
+        androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides spec,
+        content = content,
+    )
 }

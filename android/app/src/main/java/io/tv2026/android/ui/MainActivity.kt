@@ -11,6 +11,7 @@ import androidx.compose.ui.focus.focusRequester
 import android.content.Intent
 import android.os.Bundle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import io.tv2026.android.core.download.DownloadService
 import kotlinx.coroutines.launch
 import androidx.compose.material.icons.filled.Download
@@ -83,6 +84,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         openRequest.value = intent?.getStringExtra(EXTRA_OPEN)
         setContent { Tv2026Theme { AppRoot(openRequest) } }
+        checkCatalogUpdates()
     }
 
     private val openRequest = mutableStateOf<String?>(null)
@@ -92,17 +94,40 @@ class MainActivity : ComponentActivity() {
         intent.getStringExtra(EXTRA_OPEN)?.let { openRequest.value = it }
     }
 
+    /**
+     * Automatic catalogue update, checked while this screen is visible: a while after it
+     * appears (start, wake from standby, back from the player), then every 30 min — the box
+     * often stays on this app for days. Never starts during playback (the player covers it).
+     */
+    private fun checkCatalogUpdates() {
+        val c = (application as Tv2026App).container
+        lifecycleScope.launch {
+            repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+                kotlinx.coroutines.delay(UPDATE_FIRST_CHECK_MS)
+                while (true) {
+                    c.updater.updateIfDue(c.settings.autoUpdateHours.value)
+                    kotlinx.coroutines.delay(UPDATE_CHECK_EVERY_MS)
+                }
+            }
+        }
+    }
+
     override fun onStart() {
         super.onStart()
         // Back in the foreground: downloads held by the system's background limit may resume.
         val c = (application as Tv2026App).container
         c.downloads.releaseHold()
+        // The genre lookup stops when the system freezes the app in the background (Samsung
+        // does as soon as it leaves the screen): pick it up again.
+        if (c.tmdbKey.hasKey.value) c.genres.start()
         lifecycleScope.launch {
             if (c.database.downloadDao().pendingCount() > 0) DownloadService.start(this@MainActivity)
         }
     }
 
     companion object {
+        const val UPDATE_FIRST_CHECK_MS = 15_000L
+        const val UPDATE_CHECK_EVERY_MS = 30 * 60_000L
         const val EXTRA_OPEN = "open"
         const val OPEN_DOWNLOADS = "downloads"
     }
@@ -159,6 +184,7 @@ private fun AppRoot(openRequest: MutableState<String?>) {
         val previous = lastTab
         if (onTab) lastTab = currentTab
         val changed = previous != null && previous != currentTab
+        if (changed && currentTab != null) pageFocus.getValue(currentTab).disarm()
         if (tv && onTab && currentTab != null && (changed || enterCurrent > 0)) {
             // The page composes, then loads its rows (Accueil: several queries, slow on the
             // box): wait up to 3 s for its first element, as long as the focus is still on
@@ -181,15 +207,25 @@ private fun AppRoot(openRequest: MutableState<String?>) {
         launchSingleTop = true
         restoreState = true
     }
+    /** Detail page opened from a tab: coming back, the focus returns to the card. */
+    fun openDetail(tab: Tab, route: String) { pageFocus.getValue(tab).arm(); nav.navigate(route) }
     @Composable
     fun Page(tab: Tab, content: @Composable () -> Unit) =
         CompositionLocalProvider(LocalPageFocus provides pageFocus.getValue(tab), content = content)
     val host: @Composable (Modifier) -> Unit = { m ->
-        NavHost(nav, startDestination = start, modifier = m) {
+        // No fade between screens: the side menu (or bottom bar) appears and disappears at once
+        // when a detail page opens or closes, so a fade made the menu change before the page did.
+        NavHost(
+            nav, startDestination = start, modifier = m,
+            enterTransition = { androidx.compose.animation.EnterTransition.None },
+            exitTransition = { androidx.compose.animation.ExitTransition.None },
+            popEnterTransition = { androidx.compose.animation.EnterTransition.None },
+            popExitTransition = { androidx.compose.animation.ExitTransition.None },
+        ) {
             composable(Tab.HOME.route) { Page(Tab.HOME) {
                 HomeScreen(
-                    onOpenMovie = { id -> nav.navigate("movie/$id") },
-                    onOpenSeries = { id -> nav.navigate("show/$id") },
+                    onOpenMovie = { id -> openDetail(Tab.HOME, "movie/$id") },
+                    onOpenSeries = { id -> openDetail(Tab.HOME, "show/$id") },
                     onOpenSettings = {
                         nav.navigate(Tab.SETTINGS.route) {
                             popUpTo(nav.graph.findStartDestination().id) { saveState = true }
@@ -199,27 +235,67 @@ private fun AppRoot(openRequest: MutableState<String?>) {
                     },
                 )
             } }
-            composable(Tab.MOVIES.route) { Page(Tab.MOVIES) { CatalogScreen(CatalogKind.VOD) { id -> nav.navigate("movie/$id") } } }
-            composable(Tab.SERIES.route) { Page(Tab.SERIES) { CatalogScreen(CatalogKind.SERIES) { id -> nav.navigate("show/$id") } } }
+            composable(Tab.MOVIES.route) { Page(Tab.MOVIES) {
+                CatalogScreen(CatalogKind.VOD, onOpenActor = { a -> openDetail(Tab.MOVIES, a.route()) }) { id -> openDetail(Tab.MOVIES, "movie/$id") }
+            } }
+            composable(Tab.SERIES.route) { Page(Tab.SERIES) {
+                CatalogScreen(CatalogKind.SERIES, onOpenActor = { a -> openDetail(Tab.SERIES, a.copy(series = true).route()) }) { id -> openDetail(Tab.SERIES, "show/$id") }
+            } }
             composable(Tab.LIVE.route) { Page(Tab.LIVE) { LiveScreen() } }
             composable(Tab.DOWNLOADS.route) { Page(Tab.DOWNLOADS) { DownloadsScreen() } }
             composable(Tab.SETTINGS.route) { Page(Tab.SETTINGS) { SettingsScreen() } }
             composable("movie/{id}", listOf(navArgument("id") { type = NavType.LongType })) {
-                MovieDetailScreen(it.arguments!!.getLong("id")) { nav.popBackStack() }
+                MovieDetailScreen(
+                    it.arguments!!.getLong("id"), { nav.popBackStack() }, { a -> nav.navigate(a.route()) },
+                    onOpenTitle = { kind, id -> nav.navigate(if (kind == CatalogKind.VOD) "movie/$id" else "show/$id") },
+                )
             }
             composable("show/{id}", listOf(navArgument("id") { type = NavType.LongType })) {
-                SeriesDetailScreen(it.arguments!!.getLong("id")) { nav.popBackStack() }
+                SeriesDetailScreen(
+                    it.arguments!!.getLong("id"), { nav.popBackStack() }, { a -> nav.navigate(a.route()) },
+                    onOpenTitle = { kind, id -> nav.navigate(if (kind == CatalogKind.VOD) "movie/$id" else "show/$id") },
+                )
+            }
+            composable(
+                io.tv2026.android.ui.catalog.ActorRef.ROUTE,
+                listOf(
+                    navArgument("id") { type = NavType.LongType; defaultValue = 0L },
+                    navArgument("name") { type = NavType.StringType; defaultValue = "" },
+                    navArgument("photo") { type = NavType.StringType; defaultValue = "" },
+                    navArgument("series") { type = NavType.BoolType; defaultValue = false },
+                ),
+            ) {
+                val args = it.arguments!!
+                val ref = io.tv2026.android.ui.catalog.ActorRef(
+                    args.getLong("id").takeIf { id -> id > 0 }, args.getString("name").orEmpty(),
+                    args.getString("photo")?.takeIf { p -> p.isNotEmpty() }, args.getBoolean("series"),
+                )
+                io.tv2026.android.ui.catalog.ActorScreen(
+                    ref, onBack = { nav.popBackStack() },
+                    onOpenMovie = { id -> nav.navigate("movie/$id") },
+                    onOpenSeries = { id -> nav.navigate("show/$id") },
+                )
             }
         }
     }
 
+    val view = androidx.compose.ui.platform.LocalView.current
     CompositionLocalProvider(LocalTvMode provides tv) {
         if (tv) {
             // TV: side menu, and margins so the TV's overscan doesn't crop anything.
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                 Row(
                     Modifier.fillMaxSize()
-                        .onPreviewKeyEvent { if (it.nativeKeyEvent.action == android.view.KeyEvent.ACTION_DOWN) keys[0]++; false }
+                        .onPreviewKeyEvent {
+                            val e = it.nativeKeyEvent
+                            // Safety net: arrow repeats generated by the on-screen keyboard while it
+                            // is hidden are a stuck keyboard (see tvTextField), not the user.
+                            if (e.flags and android.view.KeyEvent.FLAG_SOFT_KEYBOARD != 0 && e.repeatCount > 0 &&
+                                e.keyCode in DPAD_KEYS && !imeShown(view)
+                            ) return@onPreviewKeyEvent true
+                            if (e.action == android.view.KeyEvent.ACTION_DOWN) keys[0]++
+                            false
+                        }
                         .padding(horizontal = 32.dp, vertical = 18.dp),
                 ) {
                     if (onTab) {
@@ -259,7 +335,12 @@ private fun AppRoot(openRequest: MutableState<String?>) {
                                     else FocusRequester.Default
                                 }
                                 // Same element as when we left (same tab), else the top of the page.
-                                enter = { currentTab?.let { pageFocus.getValue(it).target() } ?: FocusRequester.Default }
+                                // Only for "right" from the menu: when the app itself puts the focus
+                                // on an element of the page (a form that just opened…), it goes there.
+                                enter = { dir ->
+                                    if (dir != FocusDirection.Right) FocusRequester.Default
+                                    else currentTab?.let { pageFocus.getValue(it).target() } ?: FocusRequester.Default
+                                }
                             }.focusGroup(),
                     )
                     // Back from anywhere in a tab's page (deep in a long grid…) jumps to the
@@ -294,3 +375,11 @@ private fun AppRoot(openRequest: MutableState<String?>) {
 /** The start destination is decided once, on first composition. */
 @Composable
 private fun remember0(value: String): String = androidx.compose.runtime.remember { value }
+
+private fun imeShown(view: android.view.View): Boolean =
+    androidx.core.view.ViewCompat.getRootWindowInsets(view)?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime()) == true
+
+private val DPAD_KEYS = setOf(
+    android.view.KeyEvent.KEYCODE_DPAD_LEFT, android.view.KeyEvent.KEYCODE_DPAD_RIGHT,
+    android.view.KeyEvent.KEYCODE_DPAD_UP, android.view.KeyEvent.KEYCODE_DPAD_DOWN,
+)
