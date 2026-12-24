@@ -1094,6 +1094,7 @@ export function renderMobileAppHtml(cspNonce?: string): string {
         <span class="tv-dot" id="tizenDot"></span>
         ${icon('chevron', 'svg-ico-sm')}
       </button>
+      <button type="button" class="icon-btn" id="fsBtn" style="display:none" aria-label="Plein écran">${icon('fullscreen')}</button>
       <button type="button" class="icon-btn" id="openMenu" aria-label="Plus d’options">${icon('more')}</button>
     </div>
   </header>
@@ -1102,7 +1103,7 @@ export function renderMobileAppHtml(cspNonce?: string): string {
     <!-- Tab 1: Catalogue (scrollable pills + sticky search + scope chips so iOS keyboard never drops) -->
     <section class="panel active" id="tabBrowse" aria-label="Catalogue">
       <div class="a2hs-tip" id="a2hsTip">
-        <span><strong>Installer Zapp :</strong> touche <strong>Partager</strong> puis <strong>Sur l’écran d’accueil</strong>.</span>
+        <span id="a2hsTxt"><strong>Installer Zapp :</strong> touche <strong>Partager</strong> puis <strong>Sur l’écran d’accueil</strong>.</span>
         <button type="button" id="a2hsDismiss" aria-label="Masquer l’astuce">${icon('close')}</button>
       </div>
       <div class="pills-wrap">
@@ -1223,7 +1224,7 @@ export function renderMobileAppHtml(cspNonce?: string): string {
             <span class="target-opt-ico">${icon('phone')}</span>
             <span class="target-opt-meta">
               <span class="target-opt-title">Ce téléphone</span>
-              <span class="target-opt-sub">Lecture ici, dans Safari ou VLC</span>
+              <span class="target-opt-sub">Lecture ici, dans le navigateur ou VLC</span>
             </span>
             <span class="target-opt-check">${icon('check', 'svg-ico-lg')}</span>
           </button>
@@ -1391,6 +1392,7 @@ export function renderMobileAppHtml(cspNonce?: string): string {
       <div class="sheet-body" style="padding-bottom:calc(20px + env(safe-area-inset-bottom))">
         <button type="button" class="pwr-btn" id="openRefresh"><span id="refreshIco">${icon('refresh')}</span>Mettre à jour le catalogue</button>
         <button type="button" class="pwr-btn" id="openFeedback">${icon('message')}Envoyer un retour</button>
+        <button type="button" class="pwr-btn" id="menuFs" style="display:none">${icon('fullscreen')}<span id="menuFsLbl">Plein écran</span></button>
         <h2 class="menu-lbl">Alimentation du PC</h2>
         <button type="button" class="pwr-btn" data-pwr="quit">${icon('quit')}Quitter TV2026</button>
         <button type="button" class="pwr-btn" data-pwr="sleep" id="pwrSleep">${icon('sleep')}Mettre en veille</button>
@@ -1435,6 +1437,24 @@ if (location.search && location.search.indexOf('pair=') !== -1) {
 
 const isStandalonePwa = () =>
   Boolean(window.navigator.standalone === true || window.matchMedia?.('(display-mode: standalone)').matches);
+
+// Android : la page est servie en HTTP, donc Chrome ouvre l'icône avec sa barre d'adresse. Le plein
+// écran la masque, mais le navigateur exige un appui à chaque ouverture.
+const isAndroidPhone = /Android/i.test(navigator.userAgent || '');
+const canPageFullscreen = isAndroidPhone && !isStandalonePwa() && Boolean(document.fullscreenEnabled);
+function updateFsUi() {
+  const on = document.fullscreenElement === document.documentElement;
+  $('fsBtn').style.display = canPageFullscreen && !on && S.tab === 'remote' ? '' : 'none';
+  $('menuFs').style.display = canPageFullscreen ? '' : 'none';
+  $('menuFsLbl').textContent = on ? 'Quitter le plein écran' : 'Plein écran';
+}
+async function togglePageFullscreen() {
+  try {
+    if (document.fullscreenElement) await document.exitFullscreen();
+    else await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
+  } catch { toast('Ce navigateur refuse le plein écran'); }
+}
+document.addEventListener('fullscreenchange', updateFsUi);
 
 const TARGET_TTL_MS = 4 * 60 * 60 * 1000;
 const savedTargetInfo = (() => {
@@ -1854,6 +1874,7 @@ function updateScreenTitle() {
   $('screenTitle').textContent = browse ? (SECTION_TITLES[S.section] || 'Catalogue') : 'Zapp';
   $('brandReconnect').classList.toggle('is-title', browse);
   $('openTarget').style.display = S.tab === 'remote' ? 'none' : '';
+  updateFsUi();
   updateConn();
 }
 
@@ -3086,11 +3107,11 @@ async function watchInSafari(payload, opts = {}) {
 
   if (!canNativeHls()) {
     S.hls = { payload, nextEp, sessionId: null, started: false, startSecs: 0, durationSecs: null, audioTracks: [], selectedAudio: 0, live: payload.type === 'live', local: false };
-    $('hlsBadge').textContent = 'Safari iOS / Mac requis';
+    $('hlsBadge').textContent = 'Lecture impossible ici';
     $('hlsBadge').className = 'badge';
     $('hlsStatus').style.display = 'block';
     $('hlsStatus').className = 'hls-note';
-    $('hlsStatus').textContent = 'Ce navigateur ne lit pas la vidéo intégrée (Safari iPhone/iPad/Mac requis). Touche « Ouvrir dans VLC » ci-dessous.';
+    $('hlsStatus').textContent = 'Ce navigateur ne lit pas ce format de vidéo. Touche « Ouvrir dans VLC » ci-dessous.';
     openSheet('hlsSheet');
     return;
   }
@@ -4508,6 +4529,8 @@ $('fbForm').onsubmit = async (e) => {
   }
 };
 $('openMenu').onclick = () => openSheet('menuSheet');
+$('fsBtn').onclick = () => void togglePageFullscreen();
+$('menuFs').onclick = () => { void togglePageFullscreen(); closeSheets(); };
 $('openRefresh').onclick = () => { closeSheets(false, true); renderRefreshUi(); openSheet('refreshSheet'); };
 
 $('hlsSwitchVlc').onclick = () => {
@@ -4687,7 +4710,11 @@ $('brandReconnect').onclick = () => {
   const isIosSafari = /iPhone|iPad|iPod/i.test(ua) && !isStandalonePwa();
   let dismissed = false;
   try { dismissed = localStorage.getItem('tv2026_a2hs_dismissed') === '1'; } catch {}
-  if (isIosSafari && !dismissed) $('a2hsTip').classList.add('show');
+  const isAndroidTab = isAndroidPhone && !isStandalonePwa();
+  if (isAndroidTab) {
+    $('a2hsTxt').innerHTML = '<strong>Installer Zapp :</strong> touche <strong>⋮</strong> dans Chrome, puis <strong>Ajouter à l’écran d’accueil</strong>.';
+  }
+  if ((isIosSafari || isAndroidTab) && !dismissed) $('a2hsTip').classList.add('show');
   $('a2hsDismiss').onclick = () => {
     $('a2hsTip').classList.remove('show');
     try { localStorage.setItem('tv2026_a2hs_dismissed', '1'); } catch {}

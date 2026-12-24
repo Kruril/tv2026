@@ -286,6 +286,10 @@ describe('RemoteServer permanent iOS PWA & PIN pairing', () => {
       expect(markup, `#${id}`).toContain(`id="${id}"`)
     }
     expect(js).toContain("document.querySelectorAll('.backdrop')")
+    // Android (HTTP, so no real install): page fullscreen hides Chrome's address bar.
+    expect(markup).toContain('id="fsBtn"')
+    expect(js).toContain('requestFullscreen')
+    expect(html).not.toContain('Safari iPhone/iPad/Mac requis')
     // Icons are SVG: emoji rendering differs from one phone to the next.
     expect(html).not.toMatch(/[\u{1F300}-\u{1FAFF}\u{23E9}-\u{23FA}]/u)
   })
