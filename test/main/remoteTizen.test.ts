@@ -1044,7 +1044,7 @@ describe('Phone -> Samsung TV cast bridge & Guide TV search', () => {
     expect(html).toContain('id="scopeChips"')
     expect(html).toContain('id="recentSearches"')
     expect(html).toContain('id="remoteVolHint"')
-    expect(html).toContain('Basculer sur cet iPhone')
+    expect(html).toContain('Continuer ici')
     expect(html).not.toMatch(/\bonerror\s*=\s*["']/i)
   })
 

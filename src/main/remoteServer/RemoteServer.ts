@@ -77,7 +77,8 @@ import {
 } from './auth'
 import { HlsTranscodeManager, needsTizenAudioTranscode, probeLocalMedia } from './hlsSession'
 import { loadTvOtaBundle, signTizenOtaBundle } from './tizenBundle'
-import { APPLE_TOUCH_ICON_180_PNG, PWA_ICON_512_PNG } from './iconPng'
+import { FONT_FILES } from './fonts'
+import { ZAPP_ICON_512_PNG, ZAPP_TOUCH_ICON_180_PNG } from './zappIconPng'
 import { proxyUpstreamMedia, safeUrlMediaFilename, serveLocalMediaFile } from './mediaStream'
 import { VodBufferManager } from './vodBuffer'
 import { renderMobileAppHtml, renderUnpairedHtml } from './mobileAppHtml'
@@ -1469,21 +1470,33 @@ export class RemoteServer {
     if (method === 'GET' && path === '/apple-touch-icon.png') {
       res.writeHead(200, {
         'Content-Type': 'image/png',
-        'Content-Length': String(APPLE_TOUCH_ICON_180_PNG.length),
+        'Content-Length': String(ZAPP_TOUCH_ICON_180_PNG.length),
         'Cache-Control': 'public, max-age=86400',
         'X-Content-Type-Options': 'nosniff'
       })
-      res.end(APPLE_TOUCH_ICON_180_PNG)
+      res.end(ZAPP_TOUCH_ICON_180_PNG)
       return
     }
     if (method === 'GET' && path === '/icon-512.png') {
       res.writeHead(200, {
         'Content-Type': 'image/png',
-        'Content-Length': String(PWA_ICON_512_PNG.length),
+        'Content-Length': String(ZAPP_ICON_512_PNG.length),
         'Cache-Control': 'public, max-age=86400',
         'X-Content-Type-Options': 'nosniff'
       })
-      res.end(PWA_ICON_512_PNG)
+      res.end(ZAPP_ICON_512_PNG)
+      return
+    }
+
+    const font = method === 'GET' ? FONT_FILES.get(path) : undefined
+    if (font) {
+      res.writeHead(200, {
+        'Content-Type': 'font/woff2',
+        'Content-Length': String(font.length),
+        'Cache-Control': 'public, max-age=604800',
+        'X-Content-Type-Options': 'nosniff'
+      })
+      res.end(font)
       return
     }
 
@@ -1496,7 +1509,7 @@ export class RemoteServer {
         sendHtml(
           res,
           403,
-          renderUnpairedHtml('QR code expiré ou invalide. Scannez le nouveau QR code dans TV2026.', nonce),
+          renderUnpairedHtml('QR code expiré ou invalide. Scanne le nouveau QR code dans TV2026.', nonce),
           undefined,
           nonce
         )
@@ -1566,9 +1579,9 @@ export class RemoteServer {
     //     pairingToken) ONLY for cookie-authenticated Safari sessions (never Bearer clients).
     if (method === 'GET' && path === '/manifest.webmanifest') {
       const manifest = {
-        name: 'TV2026',
-        short_name: 'TV2026',
-        description: 'Télécommande & lecteur LAN TV2026',
+        name: 'Zapp',
+        short_name: 'Zapp',
+        description: 'Télécommande et catalogue de TV2026',
         start_url: cookieAuthed ? `/?pair=${encodeURIComponent(derivePwaLaunchToken(token))}` : '/',
         scope: '/',
         display: 'standalone',
@@ -1608,7 +1621,7 @@ export class RemoteServer {
           res,
           200,
           renderUnpairedHtml(
-            'Le QR code a changé dans TV2026. Saisissez le nouveau code à 6 chiffres affiché dans Réglages → Application.',
+            'Le QR code a changé dans TV2026. Saisis le nouveau code à 6 chiffres affiché dans Réglages, Application.',
             nonce
           ),
           undefined,

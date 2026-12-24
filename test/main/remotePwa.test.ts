@@ -121,19 +121,37 @@ describe('RemoteServer permanent iOS PWA & PIN pairing', () => {
       expect(bytes.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47]))).toBe(true)
     }
 
+    // 1b. Public fonts (woff2 signature "wOF2"), needed before pairing by the PIN screen
+    for (const p of ['/fonts/display.woff2', '/fonts/text.woff2']) {
+      const r = await fetch(`${st.baseUrl}${p}`)
+      expect(r.status).toBe(200)
+      expect(r.headers.get('content-type')).toBe('font/woff2')
+      expect(
+        Buffer.from(await r.arrayBuffer())
+          .subarray(0, 4)
+          .toString('latin1')
+      ).toBe('wOF2')
+    }
+
     // 2. Unpaired manifest NEVER exposes the pairing token
     const unauthManRes = await fetch(`${st.baseUrl}/manifest.webmanifest`)
     expect(unauthManRes.status).toBe(200)
-    const unauthMan = (await unauthManRes.json()) as { start_url: string; display: string; short_name: string }
+    const unauthMan = (await unauthManRes.json()) as {
+      start_url: string
+      display: string
+      short_name: string
+    }
     expect(unauthMan.start_url).toBe('/')
     expect(unauthMan.display).toBe('standalone')
-    expect(unauthMan.short_name).toBe('TV2026')
+    expect(unauthMan.short_name).toBe('Zapp')
 
     // 3. Paired Safari manifest embeds a derived /?pair=<pwaLaunchToken> (NEVER the raw master pairingToken)
     const pairRes = await fetch(st.pairUrl!, { redirect: 'manual' })
     const rawMasterToken = new URL(st.pairUrl!).searchParams.get('t')!
     const cookie = pairRes.headers.get('set-cookie')!.split(';')[0]!
-    const authManRes = await fetch(`${st.baseUrl}/manifest.webmanifest`, { headers: { Cookie: cookie } })
+    const authManRes = await fetch(`${st.baseUrl}/manifest.webmanifest`, {
+      headers: { Cookie: cookie }
+    })
     const authMan = (await authManRes.json()) as { start_url: string }
     expect(authMan.start_url).toMatch(/^\/\?pair=.+/)
     expect(authMan.start_url).not.toContain(rawMasterToken)
@@ -248,12 +266,27 @@ describe('RemoteServer permanent iOS PWA & PIN pairing', () => {
     }
     const mobileHtml = renderMobileAppHtml()
     expect(mobileHtml).toContain('openLibraryMovie(Number(b.dataset.libPrimary)')
-    expect(mobileHtml).not.toContain("playByTarget({ type: 'library', id: Number(b.dataset.libPrimary)")
+    expect(mobileHtml).not.toContain(
+      "playByTarget({ type: 'library', id: Number(b.dataset.libPrimary)"
+    )
     expect(mobileHtml).toContain('@media (min-width: 412px)')
     expect(mobileHtml).toContain('@media (min-width: 640px)')
     expect(mobileHtml).toContain('id="catPickerSheet"')
     expect(mobileHtml).toContain('id="scrollTopBtn"')
     expect(mobileHtml).toContain('IntersectionObserver')
     expect(mobileHtml).toContain("qs.set('subFr', '1')")
+  })
+
+  it('wires every element used by the page script, and lets every sheet close', () => {
+    const html = renderMobileAppHtml()
+    const markup = html.slice(0, html.indexOf('<script'))
+    const js = html.slice(html.indexOf('<script'))
+    // Top-level `$('id').handler =` statements throw at boot when the element is missing.
+    for (const [, id] of js.matchAll(/^\$\('(\w+)'\)/gm)) {
+      expect(markup, `#${id}`).toContain(`id="${id}"`)
+    }
+    expect(js).toContain("document.querySelectorAll('.backdrop')")
+    // Icons are SVG: emoji rendering differs from one phone to the next.
+    expect(html).not.toMatch(/[\u{1F300}-\u{1FAFF}\u{23E9}-\u{23FA}]/u)
   })
 })

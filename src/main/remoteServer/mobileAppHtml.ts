@@ -4,86 +4,181 @@
  *
  * Optimized for iPhone 14 (390x844 / ~664px Safari viewport) & iPhone SE (375x667 / ~553px):
  *  - All inputs & selects >= 16px (prevents iOS Safari auto-zoom) & >= 44px touch targets (Apple HIG).
- *  - Compact 1-row header with integrated TV / PC / iPhone target switcher (+180px content area).
+ *  - Compact 1-row header: section title, TV / PC / phone target pill, "Plus" menu.
  *  - Single scrollable section pills row + sticky contextual search + live scope-count chips.
  *  - Scope-first search (respects active section e.g. Séries, live totals, pagination & 1-tap rescue).
  *  - Thumb-first 3-zone bottom sheets (primary action in sticky footer, season pills, 1-tap episode download).
- *  - Optimistic TV launch state + 1-tap "Basculer sur cet iPhone" handoff + TV-aware D-pad remote.
+ *  - Optimistic TV launch state + 1-tap "Continuer ici" handoff + TV-aware D-pad remote.
  *  - Resilient SSE reconnection on visibilitychange/pageshow/online + 40s ping watchdog.
  */
 
 function escapeHtml(text: string): string {
-  return text.replace(/[&<>"']/g, (c) =>
-    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!
+  return text.replace(
+    /[&<>"']/g,
+    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!
   )
 }
+
+/**
+ * Icônes au trait de l'app TV Zapp (tizen-app/index.html), partagées entre le HTML statique et le
+ * script de la page. Aucun emoji dans l'interface : leur dessin varie d'un téléphone à l'autre.
+ */
+const ICONS: Record<string, string> = {
+  tv: '<rect x="2" y="4" width="20" height="14" rx="2.5"/><path d="M8 21h8"/>',
+  pc: '<rect x="4" y="4" width="16" height="11" rx="2"/><path d="M2 19h20"/>',
+  phone: '<rect x="7" y="2" width="10" height="20" rx="2.5"/><path d="M11 18.5h2"/>',
+  grid: '<path d="M4 4h16v16H4zM8 4v16M16 4v16M4 9h4M4 15h4M16 9h4M16 15h4"/>',
+  remote:
+    '<rect x="7" y="2" width="10" height="20" rx="3"/><circle cx="12" cy="8" r="2"/><path d="M11 15h2M11 18h2"/>',
+  playing: '<circle cx="12" cy="12" r="9"/><path class="fill" d="M10 8.5l5.5 3.5-5.5 3.5z"/>',
+  play: '<path class="fill" d="M7 4.5l12.5 7.5L7 19.500z"/>',
+  pause: '<path class="fill" d="M6.5 5h4v14h-4zM13.500 5h4v14h-4z"/>',
+  stop: '<rect class="fill" x="6" y="6" width="12" height="12" rx="2"/>',
+  back60: '<path class="fill" d="M12 6v12l-9-6zM21 6v12l-9-6z"/>',
+  fwd60: '<path class="fill" d="M12 6v12l9-6zM3 6v12l9-6z"/>',
+  prev: '<path class="fill" d="M19 5.500v13L9 12z"/><path d="M6 5.500v13"/>',
+  next: '<path class="fill" d="M5 5.500v13L15 12z"/><path d="M18 5.500v13"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>',
+  more: '<path stroke-width="3" d="M5 12h.01M12 12h.01M19 12h.01"/>',
+  chevron: '<path d="M6 9l6 6 6-6"/>',
+  close: '<path d="M6 6l12 12M18 6L6 18"/>',
+  check: '<path d="M5 12.500l4.500 4.500L19 7.500"/>',
+  star: '<path d="M12 3l2.700 5.600 6.100.9-4.400 4.300 1 6.100-5.400-2.900-5.400 2.900 1-6.100-4.400-4.300 6.100-.9z"/>',
+  starOn:
+    '<path class="fill" d="M12 3l2.700 5.600 6.100.9-4.400 4.300 1 6.100-5.400-2.900-5.400 2.900 1-6.100-4.400-4.300 6.100-.9z"/>',
+  download: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  calendar: '<path d="M4 5h16v15H4zM4 10h16M9 3v4M15 3v4"/>',
+  restart: '<path d="M4 5v5h5M4.500 10a8 8 0 1 1-.5 4"/>',
+  refresh: '<path d="M20 11a8 8 0 1 0-1 5M20 5v6h-6"/>',
+  message: '<path d="M4 5h16v11H9l-5 4z"/>',
+  back: '<path d="M9 4L4 9l5 5M4 9h11a5 5 0 0 1 0 10h-2"/>',
+  home: '<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
+  up: '<path d="M6 15l6-6 6 6"/>',
+  down: '<path d="M6 9l6 6 6-6"/>',
+  left: '<path d="M15 6l-6 6 6 6"/>',
+  right: '<path d="M9 6l6 6-6 6"/>',
+  volume:
+    '<path d="M4 9.500v5h3.500l4.500 4v-13l-4.500 4zM15.500 9a4 4 0 0 1 0 6M18 6.500a8 8 0 0 1 0 11"/>',
+  volumeDown: '<path d="M4 9.500v5h3.500l4.500 4v-13l-4.500 4zM16 12h5"/>',
+  volumeUp: '<path d="M4 9.500v5h3.500l4.500 4v-13l-4.500 4zM16 12h5M18.500 9.500v5"/>',
+  mute: '<path d="M4 9.500v5h3.500l4.500 4v-13l-4.500 4zM16 10l4.500 4.500M20.500 10L16 14.500"/>',
+  fullscreen: '<path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/>',
+  quit: '<path d="M14 4H5v16h9M10 12h11M17 8l4 4-4 4"/>',
+  sleep: '<path d="M20 14.500A8.500 8.500 0 1 1 9.500 4a7 7 0 0 0 10.500 10.500z"/>',
+  power: '<path d="M12 3v9M17.700 6.300a8 8 0 1 1-11.400 0"/>',
+  copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V4H4v12h4"/>'
+}
+
+function icon(name: string, cls = ''): string {
+  return `<svg class="svg-ico${cls ? ` ${cls}` : ''}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] ?? ''}</svg>`
+}
+
+/** Saut de N secondes : flèche circulaire + nombre, comme l'OSD de l'app TV. */
+function jumpIcon(secs: 10 | 30): string {
+  const [arc, head] =
+    secs === 10
+      ? ['M24 6a18 18 0 1 1-16.600 11', 'M3 7l3.500 13 9.500-6.500z']
+      : ['M24 6a18 18 0 1 0 16.600 11', 'M45 7l-3.500 13-9.500-6.500z']
+  return `<svg class="jump-ico" viewBox="0 0 48 48" aria-hidden="true"><path class="arc" d="${arc}"/><path class="head" d="${head}"/><text x="24" y="31" text-anchor="middle">${secs}</text></svg>`
+}
+
+/** Logo Zapp (docs/brand/zapp-logo.svg). */
+const LOGO_SVG =
+  '<svg class="logo" viewBox="0 0 512 512" aria-hidden="true"><rect width="512" height="512" rx="116" fill="#ff7a59"/><polygon fill="#100d18" points="120,112 392,112 392,170 286,248 352,248 226,346 392,346 392,400 120,400 120,342 226,264 160,264 286,166 120,166"/><circle cx="428" cy="88" r="28" fill="#3dd6c3"/></svg>'
+
+/** Polices servies par RemoteServer (`/fonts/*`) et couleurs de tizen-app/css/app.css. */
+const BASE_CSS = `
+  @font-face { font-family: 'Zapp Display'; font-weight: 200 800; font-display: swap; src: url(/fonts/display.woff2) format('woff2'); }
+  @font-face { font-family: 'Zapp Text'; font-weight: 100 900; font-display: swap; src: url(/fonts/text.woff2) format('woff2'); }
+  :root {
+    color-scheme: dark;
+    --bg: #100d18;
+    --surface: #1a1626;
+    --surface-2: #241e35;
+    --glass: rgba(16,13,24,0.92);
+    --border: #2f2843;
+    --border-strong: #3d3456;
+    --text: #f5f2fb;
+    --text-2: #c9c2db;
+    --muted: #aaa3bf;
+    --accent: #ff7a59;
+    --accent-ink: #1b0c07;
+    --accent-light: #ffa58c;
+    --accent-soft: rgba(255,122,89,0.16);
+    --teal: #3dd6c3;
+    --teal-light: #5fe3d2;
+    --teal-bg: #12302f;
+    --butter: #ffd36e;
+    --pink: #ff5c8a;
+    --pink-light: #ff8fb0;
+    --danger-bg: #3a1622;
+    --display: 'Zapp Display', 'Zapp Text', system-ui, sans-serif;
+    --font: 'Zapp Text', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, system-ui, sans-serif;
+  }`
 
 /** Shown when a browser opens `/` without a valid paired session cookie. */
 export function renderUnpairedHtml(message?: string, cspNonce?: string): string {
   const nonceAttr = cspNonce ? ` nonce="${escapeHtml(cspNonce)}"` : ''
   const msg = escapeHtml(
     message ??
-      'Scannez le QR code dans TV2026 (Réglages → Application) ou saisissez le code PIN à 6 chiffres affiché sur le PC.'
+      'Saisis le code à 6 chiffres affiché sur ton PC, dans TV2026 : Réglages, Application, Télécommande.'
   )
   return `<!DOCTYPE html>
 <html lang="fr">
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-<meta name="theme-color" content="#0b0d12" />
+<meta name="theme-color" content="#100d18" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-<meta name="apple-mobile-web-app-title" content="TV2026" />
+<meta name="apple-mobile-web-app-title" content="Zapp" />
 <link rel="manifest" href="/manifest.webmanifest" />
 <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-<title>TV2026 — Appairage</title>
-<style>
-  :root { color-scheme: dark; }
+<title>Zapp – Connexion</title>
+<style>${BASE_CSS}
   * { box-sizing: border-box; }
-  html, body {
-    margin: 0; min-height: 100dvh; background: #0b0d12; color: #f1f5f9;
-    font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-    display: grid; place-items: center;
-    padding: calc(env(safe-area-inset-top) + 24px) 20px calc(env(safe-area-inset-bottom) + 24px);
-    background-image:
-      radial-gradient(600px 400px at 85% 0%, rgba(99,102,241,0.16), transparent 60%),
-      radial-gradient(500px 400px at 0% 100%, rgba(56,189,248,0.1), transparent 60%);
+  html, body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--font); -webkit-font-smoothing: antialiased; }
+  .pair {
+    min-height: 100dvh; max-width: 440px; margin: 0 auto; display: flex; flex-direction: column;
+    padding: calc(env(safe-area-inset-top) + 44px) 24px calc(env(safe-area-inset-bottom) + 28px);
   }
-  .card {
-    max-width: 360px; width: 100%; background: #141720;
-    border: 1px solid rgba(255,255,255,0.1); border-radius: 20px;
-    padding: 26px 20px; text-align: center; box-shadow: 0 20px 50px rgba(0,0,0,0.5);
-  }
-  .icon { font-size: 38px; margin-bottom: 10px; }
-  h1 { margin: 0 0 8px; font-size: 20px; font-weight: 700; }
-  p { margin: 0 0 18px; font-size: 14.5px; line-height: 1.5; color: #94a3b8; }
-  .pin-form { display: flex; flex-direction: column; gap: 10px; }
+  .logo { width: 84px; height: 84px; display: block; }
+  h1 { margin: 28px 0 0; font-family: var(--display); font-size: 48px; line-height: 0.98; font-weight: 800; letter-spacing: -0.03em; }
+  p { margin: 16px 0 0; font-size: 17px; line-height: 1.45; color: var(--text-2); }
+  .pin-form { display: flex; flex-direction: column; margin-top: 30px; }
+  .pin-form label { font-size: 15px; font-weight: 600; color: var(--text-2); }
   .pin-input {
-    width: 100%; height: 52px; border-radius: 12px; text-align: center;
-    font-size: 24px; font-weight: 700; letter-spacing: 0.3em; padding: 0 12px;
-    background: #0b0d12; color: #f1f5f9; border: 1px solid rgba(255,255,255,0.16); outline: none;
+    width: 100%; height: 72px; margin-top: 10px; border-radius: 20px; text-align: center;
+    font-family: var(--display); font-size: 36px; font-weight: 700; letter-spacing: 0.3em; padding: 0 0 0 0.3em;
+    background: var(--surface); color: var(--text); border: 2px solid var(--border-strong); outline: none;
   }
-  .pin-input:focus { border-color: #6366f1; box-shadow: 0 0 0 2px rgba(99,102,241,0.3); }
+  .pin-input::placeholder { color: var(--muted); }
+  .pin-input:focus { border-color: var(--accent); }
   .pin-btn {
-    width: 100%; min-height: 48px; border-radius: 12px; border: none;
-    background: #6366f1; color: #fff; font-size: 15px; font-weight: 700; cursor: pointer;
+    width: 100%; min-height: 58px; margin-top: 14px; border-radius: 29px; border: none;
+    background: var(--accent); color: var(--accent-ink); font: 700 17px var(--font); cursor: pointer;
   }
-  .pin-btn:disabled { opacity: 0.55; }
-  .pin-err { margin: 8px 0 0; font-size: 13px; color: #fca5a5; min-height: 18px; }
+  .pin-btn:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+  .pin-btn:disabled { opacity: 0.6; }
+  .pin-err { margin-top: 12px; font-size: 15px; line-height: 1.4; color: var(--pink-light); min-height: 21px; }
+  .pair-help { margin-top: auto; padding-top: 24px; font-size: 14px; color: var(--muted); }
 </style>
 </head>
 <body>
-  <div class="card">
-    <div class="icon">📱</div>
-    <h1>Appairage TV2026</h1>
+  <main class="pair">
+    ${LOGO_SVG}
+    <h1>Bienvenue<br />sur Zapp</h1>
     <p>${msg}</p>
     <form class="pin-form" id="pinForm" autocomplete="off">
-      <input class="pin-input" id="pinInput" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="000000" aria-label="Code PIN à 6 chiffres" required />
-      <button class="pin-btn" id="pinBtn" type="submit">Connecter cet appareil</button>
+      <label for="pinInput">Code à 6 chiffres</label>
+      <input class="pin-input" id="pinInput" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="000000" required />
+      <button class="pin-btn" id="pinBtn" type="submit">Connecter ce téléphone</button>
     </form>
     <div class="pin-err" id="pinErr" role="alert"></div>
-  </div>
+    <p class="pair-help">Tu peux aussi scanner le QR code affiché au même endroit. Le téléphone doit être sur le même Wi-Fi que le PC.</p>
+  </main>
 <script${nonceAttr}>
 const f = document.getElementById('pinForm');
 const inp = document.getElementById('pinInput');
@@ -93,7 +188,7 @@ inp.oninput = () => { inp.value = inp.value.replace(/[^0-9]/g, '').slice(0, 6); 
 f.onsubmit = async (e) => {
   e.preventDefault();
   const pin = inp.value.trim();
-  if (pin.length !== 6) { err.textContent = 'Saisissez les 6 chiffres affichés dans TV2026.'; return; }
+  if (pin.length !== 6) { err.textContent = 'Saisis les 6 chiffres affichés dans TV2026.'; return; }
   btn.disabled = true;
   err.textContent = '';
   try {
@@ -110,7 +205,7 @@ f.onsubmit = async (e) => {
     }
     location.replace('/');
   } catch {
-    err.textContent = 'PC injoignable — vérifiez le Wi-Fi et que TV2026 est ouvert.';
+    err.textContent = 'PC injoignable — vérifie le Wi-Fi et que TV2026 est ouvert.';
     btn.disabled = false;
   }
 };
@@ -127,60 +222,41 @@ export function renderMobileAppHtml(cspNonce?: string): string {
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-<meta name="theme-color" content="#0b0d12" />
+<meta name="theme-color" content="#100d18" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-<meta name="apple-mobile-web-app-title" content="TV2026" />
+<meta name="apple-mobile-web-app-title" content="Zapp" />
 <link rel="manifest" href="/manifest.webmanifest" />
 <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-<title>TV2026</title>
-<style>
+<title>Zapp</title>
+<style>${BASE_CSS}
   :root {
-    color-scheme: dark;
-    /* TV2026 Design System tokens (aligned with tailwind.config.cjs) */
-    --bg: #0b0d12;
-    --surface: #171a21;
-    --surface-2: #1f232c;
-    --glass: rgba(11,13,18,0.82);
-    --border: rgba(255,255,255,0.08);
-    --border-strong: rgba(255,255,255,0.14);
-    --text: #f8fafc;
-    --text-2: #cbd5e1;
-    --muted: #8b95a7;
-    --accent: #6366f1;
-    --accent-hover: #818cf8;
-    --accent-soft: rgba(99,102,241,0.16);
-    --phone: #10b981;
-    --phone-soft: rgba(16,185,129,0.16);
-    --vlc: #f97316;
-    --vlc-soft: rgba(249,115,22,0.16);
-    --danger: #ef4444;
-    --danger-soft: rgba(239,68,68,0.14);
-    --ok: #22c55e;
-    --shadow-poster: 0 8px 24px -8px rgba(0,0,0,0.65);
     --app-h: 100dvh;
-    --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.2L6 7.8l3.5-3.6' stroke='%238b95a7' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round' fill='none'/%3E%3C/svg%3E");
+    --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.2L6 7.8l3.5-3.6' stroke='%23aaa3bf' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round' fill='none'/%3E%3C/svg%3E");
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body {
     margin: 0; padding: 0; height: var(--app-h); overflow: hidden;
     overscroll-behavior: none;
     background: var(--bg); color: var(--text);
-    font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto, system-ui, sans-serif;
+    font-family: var(--font);
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
   }
-  .svg-ico { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.85; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; display: block; }
-  .svg-ico-sm { width: 15px; height: 15px; }
-  .svg-ico-lg { width: 21px; height: 21px; }
+  .svg-ico { width: 20px; height: 20px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; display: block; }
+  .svg-ico .fill { fill: currentColor; }
+  .jump-ico { width: 34px; height: 34px; display: block; }
+  .jump-ico .arc { fill: none; stroke: currentColor; stroke-width: 3.5; stroke-linecap: round; }
+  .jump-ico .head, .jump-ico text { fill: currentColor; }
+  .jump-ico text { font: 800 17px var(--display); }
+  .logo { width: 34px; height: 34px; flex-shrink: 0; display: block; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .svg-ico-sm { width: 16px; height: 16px; }
+  .svg-ico-lg { width: 24px; height: 24px; }
   .time-row, .mini-s, .hls-seek-lbl, #pVolPct { font-variant-numeric: tabular-nums; }
-  body {
-    display: flex; flex-direction: column; width: 100%; max-width: 1120px; margin: 0 auto;
-    background-image:
-      radial-gradient(480px 280px at 90% 0%, rgba(99,102,241,0.14), transparent 70%),
-      radial-gradient(360px 240px at 0% 100%, rgba(16,185,129,0.08), transparent 65%);
-  }
+  body { display: flex; flex-direction: column; width: 100%; max-width: 1120px; margin: 0 auto; }
   /* Recover maximum vertical viewport above iOS keyboard */
   body.kbd-open .mini,
   body.kbd-open .tabbar,
@@ -197,80 +273,67 @@ export function renderMobileAppHtml(cspNonce?: string): string {
     -webkit-appearance: none; appearance: none;
     background-image: var(--chevron);
     background-repeat: no-repeat;
-    background-position: right 9px center;
-    padding-right: 26px !important;
+    background-position: right 13px center;
+    padding-right: 32px !important;
   }
 
   /* Airy iOS App Header (brand on left, Cast pill + quiet icon controls on right) */
   .header {
     display: flex; align-items: center; justify-content: space-between; gap: 10px;
-    padding: calc(env(safe-area-inset-top) + 8px) max(14px, env(safe-area-inset-right)) 8px max(14px, env(safe-area-inset-left));
+    padding: calc(env(safe-area-inset-top) + 8px) max(16px, env(safe-area-inset-right)) 8px max(16px, env(safe-area-inset-left));
     flex-shrink: 0;
   }
   body.hls-open .header { visibility: hidden; }
   .brand {
-    display: flex; align-items: center; gap: 8px; font-weight: 800; font-size: 18px;
-    letter-spacing: -0.03em; min-width: 0; min-height: 40px; padding: 0 2px; border-radius: 10px;
-    flex-shrink: 0;
+    display: flex; align-items: center; gap: 9px; font-family: var(--display); font-weight: 700; font-size: 21px;
+    color: var(--text); min-width: 0; min-height: 44px; padding: 0; text-align: left;
   }
+  .brand #screenTitle { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .brand.is-title { font-size: 29px; font-weight: 800; letter-spacing: -0.02em; }
+  .brand.is-title .logo { display: none; }
   .brand:active { opacity: 0.72; }
-  .dot { width: 7px; height: 7px; border-radius: 999px; background: var(--ok); box-shadow: 0 0 8px rgba(34,197,94,0.65); flex-shrink: 0; }
-  .dot.off { background: #f59e0b; box-shadow: 0 0 8px rgba(245,158,11,0.7); }
-  .status-txt { display: none; font-size: 11px; font-weight: 600; color: #fbbf24; white-space: nowrap; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--teal); flex-shrink: 0; }
+  .dot.off { background: var(--butter); }
+  .status-txt { display: none; font: 600 14px var(--font); letter-spacing: 0; color: var(--butter); white-space: nowrap; }
   .status-txt.show { display: inline; }
 
   .header-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
   .cast-pill {
-    min-height: 38px; padding: 0 11px 0 10px; border-radius: 999px;
-    background: var(--surface); border: 1px solid var(--border-strong);
-    display: inline-flex; align-items: center; gap: 6px;
-    font-size: 13px; font-weight: 600; color: var(--text); letter-spacing: -0.01em;
-    transition: background 0.15s, border-color 0.15s, transform 0.1s;
+    min-height: 44px; padding: 0 13px; border-radius: 22px; border: 0;
+    background: var(--teal-bg); color: var(--teal-light);
+    display: inline-flex; align-items: center; gap: 7px; font-size: 14px; font-weight: 700;
+    transition: transform 0.1s;
   }
   .cast-pill:active { transform: scale(0.96); }
-  .cast-pill.mode-samsung { background: var(--accent-soft); border-color: rgba(99,102,241,0.42); color: #e0e7ff; }
-  .cast-pill.mode-phone { background: var(--phone-soft); border-color: rgba(16,185,129,0.42); color: #a7f3d0; }
-  .cast-pill.mode-pc { background: var(--surface); border-color: var(--border-strong); color: var(--text); }
 
-  .tv-dot {
-    width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0;
-    background: #64748b; transition: background 0.2s, box-shadow 0.2s;
-  }
-  .tv-dot.online { background: var(--ok); box-shadow: 0 0 6px rgba(34,197,94,0.8); }
+  .tv-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; background: var(--muted); transition: background 0.2s; }
+  .tv-dot.online { background: var(--teal); }
 
   .icon-btn {
-    width: 38px; height: 38px; flex-shrink: 0; border-radius: 999px;
-    background: var(--surface); border: 1px solid var(--border);
+    width: 44px; height: 44px; flex-shrink: 0; border-radius: 50%; padding: 0;
+    background: transparent; border: 1.5px solid var(--border-strong);
     color: var(--text-2); display: grid; place-items: center; transition: transform 0.1s, background 0.15s;
   }
   .icon-btn:active { transform: scale(0.92); background: var(--surface-2); }
-  .icon-btn.power { color: #fca5a5; background: rgba(239,68,68,0.09); border-color: rgba(239,68,68,0.22); }
 
   /* Apple-style Cast Target Picker rows inside #targetSheet */
-  .target-list { display: flex; flex-direction: column; gap: 8px; }
+  .target-list { display: flex; flex-direction: column; gap: 10px; }
   .target-opt {
-    width: 100%; min-height: 62px; padding: 12px 14px; border-radius: 14px;
-    background: var(--surface-2); border: 1px solid var(--border);
-    display: flex; align-items: center; gap: 12px; text-align: left;
-    transition: border-color 0.15s, background 0.15s, transform 0.1s;
+    width: 100%; min-height: 78px; padding: 12px 16px; border-radius: 22px;
+    background: var(--surface-2); border: 2px solid var(--surface-2);
+    display: flex; align-items: center; gap: 15px; text-align: left;
+    transition: border-color 0.15s, transform 0.1s;
   }
   .target-opt:active { transform: scale(0.985); }
-  .target-opt.active-samsung { background: var(--accent-soft); border-color: rgba(99,102,241,0.55); }
-  .target-opt.active-pc { background: rgba(148,163,184,0.14); border-color: rgba(148,163,184,0.45); }
-  .target-opt.active-phone { background: var(--phone-soft); border-color: rgba(16,185,129,0.55); }
-  .target-opt-ico {
-    width: 40px; height: 40px; border-radius: 11px; flex-shrink: 0;
-    background: rgba(255,255,255,0.06); display: grid; place-items: center; color: var(--text);
-  }
-  .target-opt.active-samsung .target-opt-ico { background: var(--accent); color: #fff; }
-  .target-opt.active-phone .target-opt-ico { background: var(--phone); color: #052e16; }
+  .target-opt[class*="active-"] { border-color: var(--teal); }
+  .target-opt[class*="active-"] .target-opt-ico, .target-opt-check { color: var(--teal); }
+  .target-opt[class*="active-"] .target-opt-check { opacity: 1; }
+  .target-opt-ico { flex-shrink: 0; color: var(--text-2); }
+  .target-opt-ico .svg-ico { width: 28px; height: 28px; }
   .target-opt-meta { flex: 1; min-width: 0; }
-  .target-opt-title { font-size: 14.5px; font-weight: 700; color: var(--text); display: flex; align-items: center; gap: 7px; }
-  .target-opt-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
-  .target-opt-check { font-size: 16px; font-weight: 700; color: var(--accent-hover); opacity: 0; flex-shrink: 0; }
-  .target-opt.active-samsung .target-opt-check,
-  .target-opt.active-pc .target-opt-check { opacity: 1; }
-  .target-opt.active-phone .target-opt-check { opacity: 1; color: #34d399; }
+  .target-opt-title { font-size: 17px; font-weight: 700; color: var(--text); display: flex; align-items: center; gap: 8px; }
+  .target-opt-sub { font-size: 14px; color: var(--text-2); margin-top: 3px; }
+  .target-opt-check { opacity: 0; flex-shrink: 0; }
   @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
   .spinning { display: inline-block; animation: spin 1s linear infinite; }
   @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.45; } }
@@ -278,9 +341,8 @@ export function renderMobileAppHtml(cspNonce?: string): string {
 
   .a2hs-tip {
     display: none; align-items: center; justify-content: space-between; gap: 8px;
-    padding: 7px 10px; margin-bottom: 6px; border-radius: 12px;
-    background: rgba(99,102,241,0.14); border: 1px solid rgba(99,102,241,0.35);
-    font-size: 12px; line-height: 1.35; color: #cbd5e1;
+    padding: 8px 6px 8px 16px; margin-bottom: 10px; border-radius: 18px; background: var(--surface-2);
+    font-size: 14px; line-height: 1.4; color: var(--text-2);
   }
   .a2hs-tip.show { display: flex; }
   .a2hs-tip button {
@@ -293,17 +355,17 @@ export function renderMobileAppHtml(cspNonce?: string): string {
   .panel {
     display: none; flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior-y: contain;
     -webkit-overflow-scrolling: touch;
-    padding: 2px max(12px, env(safe-area-inset-right)) 14px max(12px, env(safe-area-inset-left));
+    padding: 2px max(16px, env(safe-area-inset-right)) 14px max(16px, env(safe-area-inset-left));
   }
   .panel.active { display: block; }
   .panel.panel-flex.active { display: flex; flex-direction: column; }
   body.sheet-open .panel { overflow: hidden; }
 
   /* Single horizontal scrollable section pills row with edge-fade affordance */
-  .pills-wrap { position: relative; margin: 0 -12px 6px; padding: 0 12px; }
+  .pills-wrap { position: relative; margin: 0 -16px 8px; padding: 0 16px; }
   .pills-wrap::after {
     content: ''; position: absolute; top: 0; right: 0; bottom: 2px; width: 26px;
-    background: linear-gradient(90deg, rgba(11,13,18,0), var(--bg));
+    background: linear-gradient(90deg, rgba(16,13,24,0), var(--bg));
     pointer-events: none;
   }
   .pills {
@@ -314,14 +376,15 @@ export function renderMobileAppHtml(cspNonce?: string): string {
   }
   .pills::-webkit-scrollbar { display: none; }
   .pill {
-    flex-shrink: 0; min-height: 38px; font-size: 13px; font-weight: 600;
-    padding: 0 12px; border-radius: 999px; white-space: nowrap;
-    background: var(--surface); border: 1px solid var(--border); color: var(--muted);
-    display: inline-flex; align-items: center; justify-content: center; gap: 5px;
-    transition: background 0.15s, color 0.15s, border-color 0.15s;
+    flex-shrink: 0; min-height: 44px; font-size: 15px; font-weight: 600;
+    padding: 0 16px; border-radius: 22px; white-space: nowrap;
+    background: var(--surface); border: 0; color: var(--text-2);
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    transition: background 0.15s, color 0.15s;
   }
+  .sheet .pill:not(.active) { background: var(--surface-2); }
   .pill:active { transform: scale(0.96); }
-  .pill.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .pill.active { background: var(--accent); color: var(--accent-ink); }
   .pill-badge {
     font-size: 10.5px; font-weight: 700; padding: 1px 5px; border-radius: 999px;
     background: rgba(255,255,255,0.16); color: inherit;
@@ -331,23 +394,23 @@ export function renderMobileAppHtml(cspNonce?: string): string {
   .search-sticky {
     position: sticky; top: 0; z-index: 12;
     background: var(--glass); backdrop-filter: saturate(180%) blur(20px); -webkit-backdrop-filter: saturate(180%) blur(20px);
-    margin: 0 -12px 8px; padding: 4px 12px 7px;
+    margin: 0 -16px 8px; padding: 4px 16px 8px;
   }
   .search-wrap { position: relative; }
   .search-input {
     -webkit-appearance: none; appearance: none;
-    width: 100%; height: 44px; border-radius: 13px;
-    background: var(--surface); border: 1px solid var(--border);
-    padding: 0 44px 0 40px; font-size: 16px; outline: none;
-    transition: border-color 0.15s, box-shadow 0.15s;
+    width: 100%; height: 50px; border-radius: 18px;
+    background: var(--surface); border: 1.5px solid var(--border-strong);
+    padding: 0 46px 0 44px; font-size: 16px; font-weight: 500; outline: none;
+    transition: border-color 0.15s;
   }
   .search-input::placeholder { color: var(--muted); }
   .search-input::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }
-  .search-input:focus { border-color: rgba(99,102,241,0.7); box-shadow: 0 0 0 3px rgba(99,102,241,0.18); }
+  .search-input:focus { border-color: var(--accent); }
   .search-ico { position: absolute; left: 13px; top: 50%; transform: translateY(-50%); color: var(--muted); pointer-events: none; display: grid; place-items: center; }
   .search-clear {
-    position: absolute; right: 0; top: 0; width: 44px; height: 44px; border-radius: 12px;
-    color: var(--muted); display: none; place-items: center; font-size: 15px;
+    position: absolute; right: 2px; top: 2px; width: 46px; height: 46px; border-radius: 50%; padding: 0;
+    color: var(--muted); display: none; place-items: center;
   }
   .search-clear.visible { display: grid; }
 
@@ -358,16 +421,16 @@ export function renderMobileAppHtml(cspNonce?: string): string {
   .scope-chips.show { display: flex; }
   .scope-chips::-webkit-scrollbar { display: none; }
   .scope-chip {
-    flex-shrink: 0; min-height: 36px; padding: 0 11px; border-radius: 999px;
-    font-size: 12.5px; font-weight: 600; white-space: nowrap;
-    background: var(--surface); border: 1px solid var(--border); color: #cbd5e1;
-    display: inline-flex; align-items: center; gap: 5px;
+    flex-shrink: 0; min-height: 44px; padding: 0 14px; border-radius: 22px;
+    font-size: 14px; font-weight: 600; white-space: nowrap;
+    background: transparent; border: 1.5px solid var(--border-strong); color: var(--text-2);
+    display: inline-flex; align-items: center; gap: 6px;
   }
-  .scope-chip.active { background: var(--accent); border-color: var(--accent); color: #fff; }
-  .scope-chip.has-lib { background: var(--phone-soft); border-color: rgba(16,185,129,0.45); color: #a7f3d0; }
-  .scope-chip.has-lib.active { background: var(--phone); border-color: var(--phone); color: #052e16; }
+  .scope-chip.active { background: var(--accent-soft); border-color: var(--accent); color: var(--text); }
+  .scope-chip.has-lib { background: var(--teal-bg); border-color: rgba(61,214,195,0.45); color: var(--teal-light); }
+  .scope-chip.has-lib.active { background: var(--teal); border-color: var(--teal); color: #06211f; }
   .scope-chip.zero { opacity: 0.45; }
-  .scope-chip.guide-chip-link { background: var(--accent-soft); border-color: rgba(99,102,241,0.45); color: #c7d2fe; }
+  .scope-chip.guide-chip-link { color: var(--butter); }
   .scope-cnt { font-size: 11px; opacity: 0.85; font-weight: 700; }
 
   .recent-box {
@@ -376,294 +439,239 @@ export function renderMobileAppHtml(cspNonce?: string): string {
   }
   .recent-box.show { display: flex; }
   .recent-lbl { font-size: 11.5px; color: var(--muted); font-weight: 600; width: 100%; display: flex; justify-content: space-between; align-items: center; }
-  .recent-clear { font-size: 11.5px; color: #a5b4fc; padding: 4px 6px; }
+  .recent-clear { font-size: 11.5px; color: var(--accent-light); padding: 4px 6px; }
   .recent-chip {
-    min-height: 36px; padding: 0 11px; border-radius: 999px; font-size: 12.5px; font-weight: 500;
-    background: var(--surface); border: 1px solid var(--border); color: var(--text);
+    flex-shrink: 0; min-height: 44px; padding: 0 14px; border-radius: 22px;
+    font-size: 14px; font-weight: 600; white-space: nowrap;
+    background: transparent; border: 1.5px solid var(--border-strong); color: var(--text-2);
+    display: inline-flex; align-items: center; gap: 6px;
   }
   .recent-chip:active { background: var(--accent-soft); border-color: var(--accent); }
 
   /* Rescue buttons when scoped search has 0 hits but another scope has hits */
   .rescue-stack { display: flex; flex-direction: column; gap: 8px; max-width: 300px; margin: 14px auto 0; }
   .rescue-btn {
-    width: 100%; min-height: 46px; padding: 10px 14px; border-radius: 12px;
-    background: var(--accent-soft); border: 1px solid rgba(99,102,241,0.45);
-    color: #c7d2fe; font-size: 13.5px; font-weight: 700; text-align: center;
+    width: 100%; min-height: 48px; padding: 10px 16px; border-radius: 24px;
+    background: var(--surface-2); border: 0; color: var(--text); font-size: 15px; font-weight: 700; text-align: center;
   }
-  .rescue-btn:active { background: var(--accent); color: #fff; }
+  .rescue-btn:active { background: var(--accent); color: var(--accent-ink); }
 
   /* Guide TV search cards */
   .guide-list { display: flex; flex-direction: column; gap: 10px; }
   .guide-card {
-    background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
-    padding: 11px 12px; display: flex; flex-direction: column; gap: 7px;
+    background: var(--surface); border-radius: 22px;
+    padding: 16px; display: flex; flex-direction: column; gap: 9px;
   }
   .guide-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-  .guide-live-pill {
-    font-size: 10.5px; font-weight: 700; letter-spacing: 0.03em; padding: 3px 8px; border-radius: 999px;
-    background: rgba(239,68,68,0.18); color: #fca5a5; border: 1px solid rgba(239,68,68,0.45);
-  }
-  .guide-upcoming-pill {
-    font-size: 10.5px; font-weight: 600; padding: 3px 8px; border-radius: 999px;
-    background: rgba(148,163,184,0.12); color: #cbd5e1; border: 1px solid rgba(148,163,184,0.28);
-  }
-  .guide-time { font-size: 12px; font-weight: 600; color: #a5b4fc; }
-  .guide-title { font-size: 15px; font-weight: 700; line-height: 1.3; overflow-wrap: break-word; }
+  .guide-live-pill { font-size: 12px; font-weight: 800; padding: 3px 8px; border-radius: 6px; background: var(--pink); color: #22050e; }
+  .guide-upcoming-pill { font-size: 13px; font-weight: 700; color: var(--butter); }
+  .guide-time { font-size: 13px; font-weight: 600; color: var(--muted); }
+  .guide-title { font-family: var(--display); font-size: 21px; font-weight: 700; line-height: 1.15; overflow-wrap: break-word; }
   .guide-desc {
-    font-size: 12.5px; color: var(--muted); line-height: 1.4;
+    font-size: 14px; color: var(--text-2); line-height: 1.4;
     display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
   }
-  .guide-prog { height: 4px; border-radius: 99px; background: rgba(255,255,255,0.12); overflow: hidden; }
-  .guide-prog-fill { height: 100%; background: var(--danger); }
+  .guide-prog { height: 5px; border-radius: 3px; background: var(--border); overflow: hidden; }
+  .guide-prog-fill { height: 100%; background: var(--pink); }
   .guide-channels { display: flex; flex-direction: column; gap: 6px; margin-top: 2px; }
   .guide-chips { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin: 14px 0; }
   .guide-chip {
-    min-height: 40px; padding: 0 14px; border-radius: 999px; font-size: 13px; font-weight: 600;
-    background: var(--surface); border: 1px solid var(--border); color: var(--text);
+    flex-shrink: 0; min-height: 44px; padding: 0 14px; border-radius: 22px;
+    font-size: 14px; font-weight: 600; white-space: nowrap;
+    background: transparent; border: 1.5px solid var(--border-strong); color: var(--text-2);
+    display: inline-flex; align-items: center; gap: 6px;
   }
-  .guide-chip.prime { background: var(--accent-soft); border-color: rgba(99,102,241,0.45); color: #c7d2fe; }
-  .guide-chip:active { background: var(--accent); color: #fff; }
-  .remote-target-pill {
-    display: inline-flex; align-items: center; gap: 7px; min-height: 40px; padding: 0 14px;
-    border-radius: 999px; background: var(--surface); border: 1px solid var(--border);
-    font-size: 12.5px; font-weight: 600; color: var(--text);
+  .guide-chip.prime { background: var(--accent-soft); border-color: var(--accent); color: var(--text); }
+  .guide-chip:active { background: var(--accent); color: var(--accent-ink); }
+  .player-switch, .remote-switch { display: grid; grid-template-columns: 1fr 1fr; width: 100%; padding: 4px; border-radius: 26px; background: var(--surface); }
+  .player-switch button, .remote-switch button {
+    min-height: 44px; border-radius: 22px; font-size: 15px; font-weight: 700; color: var(--muted);
+    display: flex; align-items: center; justify-content: center; gap: 8px;
   }
-  .player-switch {
-    display: grid; grid-template-columns: 1fr 1fr; gap: 4px; width: 100%;
-    padding: 3px; border-radius: 10px; background: var(--surface); border: 1px solid var(--border);
-  }
-  .player-switch button {
-    min-height: 38px; border-radius: 8px; font-size: 12.5px; font-weight: 600; color: var(--muted);
-  }
-  .player-switch button.active { background: var(--accent); color: #fff; }
+  .player-switch button.active, .remote-switch button.active { background: var(--teal-bg); color: var(--teal-light); }
 
   /* Filters bar (searchable category picker button + sort + language pills) */
   .cat-bar { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 6px; margin-bottom: 6px; }
   .cat-bar.single { grid-template-columns: 1fr; }
   .cat-select, .sort-select {
-    width: 100%; min-width: 0; min-height: 44px; border-radius: 11px; padding: 0 10px;
-    background-color: var(--surface); border: 1px solid var(--border); font-size: 16px; outline: none;
+    width: 100%; min-width: 0; min-height: 44px; border-radius: 22px; padding: 0 14px;
+    background-color: transparent; border: 1.5px solid var(--border-strong); font-size: 16px; font-weight: 600; color: var(--text-2);
   }
+  .cat-select option, .sort-select option { background: var(--surface-2); color: var(--text); }
   .cat-btn-wrap { display: flex; align-items: stretch; min-width: 0; gap: 4px; }
   .cat-picker-btn {
-    flex: 1; min-width: 0; min-height: 44px; border-radius: 11px; padding: 0 11px;
-    background: var(--surface); border: 1px solid var(--border);
+    flex: 1; min-width: 0; min-height: 44px; border-radius: 22px; padding: 0 14px;
+    background: transparent; border: 1.5px solid var(--border-strong);
     display: flex; align-items: center; justify-content: space-between; gap: 6px;
-    font-size: 14px; font-weight: 600; color: var(--text); text-align: left;
-    transition: border-color 0.15s, background 0.15s;
+    font-size: 15px; font-weight: 600; color: var(--text-2); text-align: left;
   }
-  .cat-picker-btn.has-filter { background: var(--accent-soft); border-color: rgba(99,102,241,0.55); color: #e0e7ff; }
+  .cat-picker-btn.has-filter { background: var(--accent-soft); border-color: var(--accent); color: var(--text); }
   .cat-picker-btn:active { transform: scale(0.985); }
   .cat-picker-lbl { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .cat-clear-btn {
-    width: 40px; min-height: 44px; flex-shrink: 0; border-radius: 11px;
-    background: var(--surface); border: 1px solid var(--border); color: var(--muted);
-    display: grid; place-items: center; font-size: 14px;
+    width: 44px; min-height: 44px; flex-shrink: 0; border-radius: 50%; padding: 0;
+    background: var(--surface-2); color: var(--text-2); display: grid; place-items: center;
   }
   .cat-clear-btn:active { background: var(--surface-2); color: var(--text); }
 
   /* Quick language & library filter chips */
   .lang-bar {
-    display: flex; align-items: center; gap: 6px; margin: 0 -12px 8px; padding: 0 12px 2px;
+    display: flex; align-items: center; gap: 6px; margin: 0 -16px 8px; padding: 0 16px 2px;
     overflow-x: auto; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; scrollbar-width: none;
   }
   .lang-bar::-webkit-scrollbar { display: none; }
   .lang-chip {
-    flex-shrink: 0; min-height: 36px; padding: 0 11px; border-radius: 999px;
-    font-size: 12.5px; font-weight: 600; white-space: nowrap;
-    background: var(--surface); border: 1px solid var(--border); color: var(--muted);
-    display: inline-flex; align-items: center; gap: 5px;
-    transition: background 0.15s, border-color 0.15s, color 0.15s;
+    flex-shrink: 0; min-height: 44px; padding: 0 14px; border-radius: 22px;
+    font-size: 14px; font-weight: 600; white-space: nowrap;
+    background: transparent; border: 1.5px solid var(--border-strong); color: var(--text-2);
+    display: inline-flex; align-items: center; gap: 6px;
   }
   .lang-chip:active { transform: scale(0.96); }
-  .lang-chip.active { background: var(--accent-soft); border-color: rgba(99,102,241,0.65); color: #e0e7ff; }
-  .lang-chip.active-sub { background: var(--phone-soft); border-color: rgba(16,185,129,0.6); color: #a7f3d0; }
+  .lang-chip.active { background: var(--accent-soft); border-color: var(--accent); color: var(--text); }
+  .lang-chip.active-sub { background: var(--accent-soft); border-color: var(--accent); color: var(--text); }
   .lang-sep { width: 1px; height: 18px; background: var(--border-strong); flex-shrink: 0; margin: 0 2px; }
 
   /* Searchable category list inside #catPickerSheet */
   .cat-search-inp {
-    width: 100%; height: 44px; border-radius: 12px; padding: 0 12px; margin-bottom: 10px;
-    background: var(--bg); border: 1px solid var(--border-strong); color: var(--text); font-size: 16px; outline: none;
+    width: 100%; height: 50px; border-radius: 18px; padding: 0 16px; margin-bottom: 12px;
+    background: var(--bg); border: 1.5px solid var(--border-strong); color: var(--text); font-size: 16px; outline: none;
   }
-  .cat-search-inp:focus { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(99,102,241,0.22); }
+  .cat-search-inp:focus { border-color: var(--accent); }
   .cat-opt-list { display: flex; flex-direction: column; gap: 6px; }
   .cat-opt {
-    width: 100%; min-height: 46px; padding: 10px 12px; border-radius: 12px;
-    background: var(--surface-2); border: 1px solid var(--border);
+    width: 100%; min-height: 50px; padding: 10px 16px; border-radius: 18px;
+    background: var(--surface-2); border: 1.5px solid var(--surface-2);
     display: flex; align-items: center; justify-content: space-between; gap: 10px;
-    font-size: 14px; font-weight: 500; text-align: left; color: var(--text);
+    font-size: 15px; font-weight: 600; text-align: left; color: var(--text);
   }
-  .cat-opt.active { background: var(--accent-soft); border-color: rgba(99,102,241,0.6); color: #e0e7ff; font-weight: 700; }
+  .cat-opt.active { background: var(--accent-soft); border-color: var(--accent); color: var(--text); }
   .cat-opt:active { transform: scale(0.99); }
   .cat-opt-name { flex: 1; min-width: 0; overflow-wrap: break-word; }
-  .cat-opt-cnt { font-size: 12px; font-weight: 600; color: var(--muted); flex-shrink: 0; }
-  .cat-opt.active .cat-opt-cnt { color: #c7d2fe; }
+  .cat-opt-cnt { font-size: 13px; font-weight: 700; color: var(--text-2); flex-shrink: 0; display: flex; align-items: center; gap: 6px; }
+  .cat-opt.active .cat-opt-cnt { color: var(--accent-light); }
 
   /* Floating Scroll-to-Top button */
   .scroll-top-btn {
-    position: fixed; right: max(14px, env(safe-area-inset-right)); bottom: calc(74px + env(safe-area-inset-bottom));
-    width: 44px; height: 44px; border-radius: 999px; z-index: 30;
-    background: rgba(23,26,33,0.94); border: 1px solid rgba(99,102,241,0.5); color: #e0e7ff;
-    display: none; place-items: center; font-size: 18px; font-weight: 700;
-    box-shadow: 0 8px 24px rgba(0,0,0,0.5); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+    position: fixed; right: max(16px, env(safe-area-inset-right)); bottom: calc(86px + env(safe-area-inset-bottom));
+    width: 48px; height: 48px; border-radius: 50%; z-index: 30; padding: 0;
+    background: var(--surface-2); color: var(--text); display: none; place-items: center;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.5);
   }
   .scroll-top-btn.show { display: grid; }
-  .scroll-top-btn:active { transform: scale(0.92); background: var(--accent); color: #fff; }
-  body.mini-shown .scroll-top-btn { bottom: calc(134px + env(safe-area-inset-bottom)); }
+  .scroll-top-btn:active { transform: scale(0.92); background: var(--accent); color: var(--accent-ink); }
+  body.mini-shown .scroll-top-btn { bottom: calc(162px + env(safe-area-inset-bottom)); }
   body.kbd-open .scroll-top-btn, body.sheet-open .scroll-top-btn { display: none !important; }
 
-  .sub-lbl { font-size: 12px; color: var(--muted); margin: 8px 0 6px; font-weight: 600; display: flex; justify-content: space-between; align-items: center; }
-  .sub-lbl.lib-lbl { color: #6ee7b7; }
-  .src-pill {
-    display: inline-block; font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 999px;
-    margin-right: 5px; vertical-align: middle; letter-spacing: 0.01em;
-  }
-  .src-pill.biblio { background: var(--phone-soft); color: #6ee7b7; border: 1px solid rgba(16,185,129,0.42); }
-  .src-pill.child { background: rgba(245,158,11,0.16); color: #fcd34d; border: 1px solid rgba(245,158,11,0.38); }
+  .sub-lbl { font-family: var(--display); font-size: 20px; color: var(--text); margin: 20px 0 12px; font-weight: 700; display: flex; justify-content: space-between; align-items: center; }
+  .sub-lbl.lib-lbl { color: var(--teal-light); }
+  .src-pill { display: inline-block; font-size: 12px; font-weight: 700; margin-right: 7px; }
+  .src-pill.biblio { color: var(--teal-light); }
+  .src-pill.child { color: var(--butter); }
 
   /* Multi-IPTV source switcher bar (only shown when > 1 connection configured) */
   .source-bar {
-    display: none; align-items: center; gap: 6px; margin: 0 -12px 6px; padding: 0 12px 2px;
+    display: none; align-items: center; gap: 6px; margin: 0 -16px 6px; padding: 0 16px 2px;
     overflow-x: auto; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; scrollbar-width: none;
   }
   .source-bar.show { display: flex; }
   .source-bar::-webkit-scrollbar { display: none; }
   .source-chip {
-    flex-shrink: 0; min-height: 36px; padding: 0 11px; border-radius: 999px;
-    font-size: 12px; font-weight: 600; white-space: nowrap;
-    background: var(--surface); border: 1px solid var(--border); color: var(--muted);
-    display: inline-flex; align-items: center; gap: 5px;
-    transition: background 0.15s, border-color 0.15s, color 0.15s;
+    flex-shrink: 0; min-height: 44px; padding: 0 14px; border-radius: 22px;
+    font-size: 14px; font-weight: 600; white-space: nowrap;
+    background: transparent; border: 1.5px solid var(--border-strong); color: var(--text-2);
+    display: inline-flex; align-items: center; gap: 6px;
   }
   .source-chip:active { transform: scale(0.96); }
-  .source-chip.active { background: var(--accent-soft); border-color: rgba(99,102,241,0.65); color: #e0e7ff; }
-  .source-chip.active-child { background: rgba(245,158,11,0.16); border-color: rgba(245,158,11,0.6); color: #fde68a; }
-  .source-chip.active-mix { background: var(--phone-soft); border-color: rgba(16,185,129,0.6); color: #a7f3d0; }
+  .source-chip.active { background: var(--accent-soft); border-color: var(--accent); color: var(--text); }
+  .source-chip.active-child { background: var(--accent-soft); border-color: var(--accent); color: var(--text); }
+  .source-chip.active-mix { background: var(--accent-soft); border-color: var(--accent); color: var(--text); }
   .refresh-banner {
     display: none; align-items: center; justify-content: space-between; gap: 8px;
-    padding: 8px 10px; margin-bottom: 8px; border-radius: 10px;
-    background: var(--accent-soft); border: 1px solid rgba(99,102,241,0.4); font-size: 12.5px;
+    padding: 8px 8px 8px 16px; margin-bottom: 10px; border-radius: 26px; background: var(--teal-bg); color: var(--teal-light); font-size: 14px; font-weight: 600;
   }
   .refresh-banner.show { display: flex; }
-  .refresh-banner button {
-    min-height: 36px; padding: 0 12px; border-radius: 8px;
-    background: var(--accent); color: #fff; font-weight: 600; font-size: 12.5px;
-  }
+  .refresh-banner button { min-height: 44px; padding: 0 16px; border-radius: 22px; background: var(--teal); color: #06211f; font-weight: 700; font-size: 14px; }
 
   /* Responsive poster grid: 3 cols (iPhone 14/SE) → 4 cols (Plus/Pro Max) → 5–7 cols (landscape/iPad) */
-  .poster-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; }
+  .poster-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px 12px; }
   .card {
-    background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
-    overflow: hidden; text-align: left; display: flex; flex-direction: column; padding: 0;
-    box-shadow: var(--shadow-poster); transition: transform 0.12s ease;
+    border-radius: 14px; text-align: left; display: flex; flex-direction: column; padding: 0; min-width: 0;
+    transition: transform 0.12s ease;
   }
   .card:active { transform: scale(0.97); }
-  .poster-box { position: relative; aspect-ratio: 2/3; background: #191d29; overflow: hidden; }
+  .poster-box { position: relative; aspect-ratio: 2/3; width: 100%; border-radius: 14px; background: var(--surface-2); overflow: hidden; }
   .poster-box img { width: 100%; height: 100%; object-fit: cover; display: block; }
   .poster-fallback {
-    width: 100%; height: 100%; display: grid; place-items: center; padding: 8px; text-align: center;
-    background: linear-gradient(135deg, #1d2233, #11141d); color: #a5b4fc; font-weight: 600; font-size: 11px;
+    width: 100%; height: 100%; display: flex; align-items: flex-end; padding: 12px 10px 14px; text-align: left; overflow-wrap: anywhere;
+    background: #2a1d3d; color: var(--text); font: 700 16px/1.1 var(--display);
   }
-  .tag-tl {
-    position: absolute; top: 5px; left: 5px; font-size: 10px; font-weight: 700;
-    padding: 2px 5px; border-radius: 6px; background: rgba(11,13,18,0.82);
-    backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
-    color: #86efac; border: 1px solid rgba(34,197,94,0.4);
-  }
-  .tag-tl.next-up { color: #c7d2fe; border-color: rgba(99,102,241,0.6); background: rgba(49,46,129,0.85); }
-  .tag-tr {
-    position: absolute; top: 5px; right: 5px; font-size: 10px; font-weight: 700;
-    padding: 2px 5px; border-radius: 6px; background: rgba(11,13,18,0.82);
-    backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); color: #fcd34d;
-  }
+  .tag-tl { position: absolute; font-size: 11px; font-weight: 700; padding: 3px 6px; border-radius: 6px; background: var(--bg); top: 6px; left: 6px; color: var(--teal-light); }
+  .tag-tl.next-up { color: var(--accent-light); }
+  .tag-tr { position: absolute; font-size: 11px; font-weight: 700; padding: 3px 6px; border-radius: 6px; background: var(--bg); top: 6px; right: 6px; color: var(--butter); }
   .tag-bl {
-    position: absolute; bottom: 6px; left: 5px; max-width: calc(100% - 10px);
-    font-size: 9.5px; font-weight: 700; padding: 2px 6px; border-radius: 6px;
-    background: rgba(11,13,18,0.86); border: 1px solid rgba(245,158,11,0.48);
-    color: #fde68a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    position: absolute; font-size: 11px; font-weight: 700; padding: 3px 6px; border-radius: 6px; background: var(--bg); bottom: 9px; left: 6px; max-width: calc(100% - 12px); color: var(--butter);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
-  .tag-br {
-    position: absolute; bottom: 6px; right: 5px;
-    font-size: 9.5px; font-weight: 800; padding: 2px 5px; border-radius: 6px;
-    background: rgba(11,13,18,0.88); border: 1px solid rgba(99,102,241,0.52);
-    color: #c7d2fe; letter-spacing: 0.02em;
-  }
-  .prog-track { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: rgba(255,255,255,0.2); }
+  .tag-br { position: absolute; font-size: 11px; font-weight: 700; padding: 3px 6px; border-radius: 6px; background: var(--bg); bottom: 9px; right: 6px; color: var(--teal-light); }
+  .prog-track { position: absolute; left: 0; right: 0; bottom: 0; height: 5px; background: rgba(16,13,24,0.75); }
   .prog-fill { height: 100%; background: var(--accent); }
-  .card-info { padding: 6px 7px 7px; }
+  .card-info { padding: 8px 1px 0; }
   .card-title {
-    font-size: 12px; font-weight: 600; line-height: 1.25;
+    font-size: 14px; font-weight: 600; line-height: 1.25;
     display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
     overflow-wrap: break-word;
   }
-  .card-sub { font-size: 10.5px; color: var(--muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .card-sub.is-lib { color: #6ee7b7; font-weight: 600; }
+  .card-sub { font-size: 13px; color: var(--muted); margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .card-sub.is-lib { color: var(--teal-light); font-weight: 600; }
 
   /* Spacious Live / Episode rows with inline 1-tap download & ⋯ drawer */
-  .live-list, .ep-list { display: flex; flex-direction: column; gap: 7px; }
-  .row-wrap {
-    background: var(--surface); border: 1px solid var(--border); border-radius: 12px; overflow: hidden;
-  }
+  .live-list, .ep-list { display: flex; flex-direction: column; gap: 10px; }
+  .row-wrap { background: var(--surface); border-radius: 18px; overflow: hidden; }
   .row-wrap.in-sheet { background: var(--surface-2); }
   .row-head { display: flex; align-items: stretch; }
   .live-row {
-    flex: 1; min-width: 0; min-height: 52px; display: flex; align-items: center; gap: 10px;
-    padding: 8px 10px; text-align: left;
+    flex: 1; min-width: 0; min-height: 68px; display: flex; align-items: center; gap: 13px;
+    padding: 10px 6px 10px 12px; text-align: left;
   }
   .live-row:active { background: rgba(255,255,255,0.04); }
   .live-logo {
-    width: 44px; height: 32px; border-radius: 7px; background: #1e2330; flex-shrink: 0;
-    display: grid; place-items: center; overflow: hidden; font-size: 10px; font-weight: 700; color: #a5b4fc;
+    width: 58px; height: 46px; border-radius: 12px; background: var(--surface-2); flex-shrink: 0;
+    display: grid; place-items: center; overflow: hidden; font: 800 14px var(--display); color: var(--text-2);
   }
   .live-logo img { max-width: 90%; max-height: 85%; object-fit: contain; }
   .live-meta { flex: 1; min-width: 0; }
-  .live-name { font-size: 14px; font-weight: 600; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .live-cat { font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
+  .live-name { font-size: 16px; font-weight: 700; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .live-cat { font-size: 14px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 3px; }
   .ep-row {
-    flex: 1; min-width: 0; min-height: 50px; display: flex; align-items: center; justify-content: space-between;
-    gap: 8px; padding: 9px 10px; text-align: left; font-size: 13.5px; line-height: 1.3;
+    flex: 1; min-width: 0; min-height: 58px; display: flex; align-items: center; justify-content: space-between;
+    gap: 8px; padding: 10px 6px 10px 14px; text-align: left; font-size: 15px; line-height: 1.3;
   }
   .ep-row:active { background: rgba(255,255,255,0.04); }
   .ep-title { flex: 1; min-width: 0; overflow-wrap: break-word; }
   .ep-meta-tags { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
   .mode-tag {
-    font-size: 11px; font-weight: 700; padding: 3px 7px; border-radius: 999px; white-space: nowrap;
-    background: var(--accent-soft); color: #c7d2fe;
+    font-size: 12px; font-weight: 700; padding: 5px 8px; border-radius: 8px; white-space: nowrap;
+    background: var(--bg); color: var(--text-2); display: inline-flex; align-items: center; gap: 5px;
   }
-  .mode-tag.phone { background: var(--phone-soft); color: #6ee7b7; }
-  .mode-tag.ok { background: rgba(34,197,94,0.16); color: #86efac; }
-  .dl-inline-btn {
-    width: 44px; min-height: 46px; flex-shrink: 0;
-    display: grid; place-items: center; font-size: 15px; color: #c7d2fe;
-    border-left: 1px solid var(--border);
-  }
+  .mode-tag.phone { color: var(--text-2); }
+  .mode-tag.ok { color: var(--teal-light); }
+  .dl-inline-btn { width: 44px; min-height: 46px; flex-shrink: 0; padding: 0; display: grid; place-items: center; color: var(--text-2); }
   .dl-inline-btn:active { background: var(--accent-soft); }
-  .dl-inline-btn.done { color: #86efac; opacity: 0.85; }
-  .more-btn {
-    width: 44px; min-height: 46px; flex-shrink: 0;
-    display: grid; place-items: center; font-size: 18px; color: var(--muted);
-    border-left: 1px solid var(--border);
-  }
+  .dl-inline-btn.done { color: var(--teal-light); opacity: 1; }
+  .more-btn { width: 44px; min-height: 46px; flex-shrink: 0; padding: 0; display: grid; place-items: center; color: var(--muted); }
   .more-btn:active, .more-btn.open { background: rgba(255,255,255,0.06); color: var(--text); }
-  .row-drawer {
-    display: none; gap: 6px; padding: 8px; border-top: 1px solid var(--border);
-    background: rgba(11,13,18,0.45); flex-wrap: wrap;
-  }
+  .row-drawer { display: none; gap: 8px; padding: 4px 12px 12px; flex-wrap: wrap; }
   .row-drawer.open { display: flex; }
   .act-mini {
-    flex: 1; min-width: 80px; min-height: 44px; padding: 0 8px; border-radius: 10px;
-    font-size: 12.5px; font-weight: 600; display: flex; align-items: center; justify-content: center; gap: 4px;
-    background: var(--surface-2); border: 1px solid var(--border); white-space: nowrap;
+    flex: 1; min-width: 80px; min-height: 44px; padding: 0 8px; border-radius: 22px;
+    font-size: 14px; font-weight: 600; display: flex; align-items: center; justify-content: center; gap: 6px;
+    background: var(--surface-2); white-space: nowrap;
   }
-  .act-mini.tv { background: var(--accent-soft); border-color: rgba(99,102,241,0.4); color: #c7d2fe; }
-  .act-mini.phone { background: var(--phone-soft); border-color: rgba(16,185,129,0.45); color: #6ee7b7; }
-  .act-mini.vlc { background: var(--vlc-soft); border-color: rgba(249,115,22,0.45); color: #fdba74; }
-  .act-mini.done { background: rgba(34,197,94,0.14); border-color: rgba(34,197,94,0.4); color: #86efac; }
+  .in-sheet .act-mini { background: var(--surface); }
 
   .load-more {
-    width: 100%; min-height: 46px; margin-top: 12px; padding: 11px; border-radius: 12px;
-    background: var(--surface); border: 1px solid var(--border);
-    font-size: 14px; font-weight: 600; color: #c7d2fe;
+    width: 100%; min-height: 50px; margin-top: 18px; padding: 11px; border-radius: 25px;
+    border: 1.5px solid var(--border-strong); font-size: 15px; font-weight: 600; color: var(--text);
   }
 
   /* Season pills bar inside Series sheet */
@@ -673,98 +681,101 @@ export function renderMobileAppHtml(cspNonce?: string): string {
   }
   .season-pills::-webkit-scrollbar { display: none; }
   .season-pill {
-    flex-shrink: 0; min-height: 40px; padding: 0 13px; border-radius: 10px;
-    font-size: 13px; font-weight: 600; white-space: nowrap;
-    background: var(--surface-2); border: 1px solid var(--border); color: var(--muted);
+    flex-shrink: 0; min-height: 44px; padding: 0 16px; border-radius: 22px;
+    font-size: 15px; font-weight: 600; white-space: nowrap; background: var(--surface-2); color: var(--text-2);
+    display: inline-flex; align-items: center; gap: 5px;
   }
-  .season-pill.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .season-pill.active { background: var(--accent); color: var(--accent-ink); }
   .plot-clamp {
     display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
   }
-  .plot-toggle {
-    font-size: 12.5px; font-weight: 600; color: #a5b4fc; padding: 4px 0 8px;
-  }
+  .plot-toggle { font-size: 14px; font-weight: 600; color: var(--accent-light); padding: 8px 0 12px; }
 
   /* Compact Zero-Scroll D-Pad Remote */
   .remote-wrap {
     flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: space-evenly;
-    gap: 10px; padding: 4px 2px; min-height: 0;
+    gap: 10px; padding: 4px 0; min-height: 0; width: 100%; max-width: 420px; margin: 0 auto;
   }
   .dpad {
-    width: clamp(180px, 31dvh, 238px); height: clamp(180px, 31dvh, 238px);
-    border-radius: 999px; position: relative; flex-shrink: 0;
-    background: radial-gradient(circle at center, #1b2030, #12151f);
-    border: 1px solid rgba(255,255,255,0.12);
-    box-shadow: inset 0 2px 14px rgba(255,255,255,0.05), 0 10px 26px rgba(0,0,0,0.45);
+    width: clamp(190px, 33dvh, 272px); aspect-ratio: 1; border-radius: 23%; position: relative; flex-shrink: 0;
+    background: var(--surface-2);
     touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
   }
+  .dpad::after {
+    content: ''; position: absolute; left: 78%; top: 12%; width: 9.5%; height: 9.5%; border-radius: 50%;
+    background: var(--teal); pointer-events: none;
+  }
+  .dpad.offline::after { background: var(--muted); }
   .dpad-btn {
-    position: absolute; width: 31%; height: 31%; border-radius: 999px;
-    display: grid; place-items: center; color: #e2e8f0; font-size: 20px;
-    background: rgba(255,255,255,0.03);
+    position: absolute; width: 36%; height: 30%; border-radius: 28px; padding: 0;
+    display: grid; place-items: center; color: var(--text);
     --tx: 0px; --ty: 0px;
     transform: translate(var(--tx), var(--ty));
     touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
   }
-  .dpad-btn:active { background: rgba(255,255,255,0.16); transform: translate(var(--tx), var(--ty)) scale(0.92); }
-  .dpad-up { top: 4%; left: 50%; --tx: -50%; }
-  .dpad-down { bottom: 4%; left: 50%; --tx: -50%; }
-  .dpad-left { left: 4%; top: 50%; --ty: -50%; }
-  .dpad-right { right: 4%; top: 50%; --ty: -50%; }
+  .dpad-btn:active { background: var(--border-strong); }
+  .dpad-btn .svg-ico { width: 34px; height: 34px; }
+  .dpad-up { top: 1%; left: 50%; --tx: -50%; }
+  .dpad-down { bottom: 1%; left: 50%; --tx: -50%; }
+  .dpad-left { left: 1%; top: 50%; --ty: -50%; width: 30%; height: 36%; }
+  .dpad-right { right: 1%; top: 50%; --ty: -50%; width: 30%; height: 36%; }
   .dpad-ok {
     position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
-    width: 35%; height: 35%; border-radius: 999px;
-    background: var(--accent); color: #fff; font-weight: 700; font-size: 17px;
-    box-shadow: 0 0 24px rgba(99,102,241,0.5);
+    width: 38%; height: 38%; border-radius: 50%; padding: 0;
+    background: var(--accent); color: var(--accent-ink); font-weight: 800; font-size: 26px;
     touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
   }
   .dpad-ok:active { transform: translate(-50%, -50%) scale(0.93); }
-  .quick-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; width: 100%; max-width: 330px; }
+  .quick-row { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; width: 100%; }
   .quick-btn {
-    min-height: 48px; background: var(--surface); border: 1px solid var(--border); border-radius: 13px;
-    padding: 8px 6px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
-    font-size: 12px; font-weight: 600; color: #cbd5e1;
+    min-height: 58px; background: var(--surface); border-radius: 20px;
+    padding: 8px 6px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+    font-size: 13px; font-weight: 600; color: var(--text-2);
   }
-  .quick-btn.active { border-color: var(--accent); background: var(--accent-soft); color: #fff; }
   .quick-btn:active { background: var(--surface-2); transform: scale(0.96); }
-  .tv-send-box { display: none; gap: 6px; width: 100%; max-width: 330px; }
-  .tv-send-box.open { display: flex; }
+  .tv-send-box { display: flex; gap: 8px; width: 100%; }
   .tv-send-box input {
-    flex: 1; min-width: 0; height: 44px; border-radius: 10px; padding: 0 12px;
-    background: var(--surface); border: 1px solid var(--border); font-size: 16px; outline: none;
+    flex: 1; min-width: 0; height: 50px; border-radius: 18px; padding: 0 16px;
+    background: var(--surface); border: 1.5px solid var(--border-strong); font-size: 16px; font-weight: 500; outline: none;
   }
-  .tv-send-box button { min-width: 52px; min-height: 44px; padding: 0 14px; border-radius: 10px; background: var(--accent); color: #fff; font-size: 14px; font-weight: 600; }
+  .tv-send-box input::placeholder { color: var(--muted); }
+  .tv-send-box input:focus { border-color: var(--accent); }
+  .tv-send-box button { min-height: 50px; padding: 0 18px; border-radius: 25px; background: var(--surface-2); color: var(--text); font-size: 15px; font-weight: 700; }
   .vol-pill {
-    display: grid; grid-template-columns: 1fr 1fr 1fr; width: 100%; max-width: 300px;
-    background: var(--surface); border: 1px solid var(--border); border-radius: 13px; overflow: hidden;
+    display: grid; grid-template-columns: 1fr 1fr 1fr; width: 100%;
+    background: var(--surface); border-radius: 25px; overflow: hidden;
   }
-  .vol-pill button { min-height: 46px; font-size: 13.5px; font-weight: 600; }
-  .vol-pill button:not(:last-child) { border-right: 1px solid var(--border); }
+  .vol-pill button { min-height: 50px; padding: 0; display: grid; place-items: center; }
+  .vol-pill button.is-muted { color: var(--pink-light); }
+  .vol-pill .svg-ico { width: 24px; height: 24px; }
   .vol-pill button:active { background: var(--surface-2); }
-  .vol-hint {
-    font-size: 12px; color: var(--muted); text-align: center; padding: 8px 14px;
-    background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
-    max-width: 300px; width: 100%;
-  }
+  .vol-hint { font-size: 14px; line-height: 1.4; color: var(--muted); text-align: center; padding: 14px 0; width: 100%; }
 
   /* Player tab (controls anchored comfortably in thumb zone) */
   .player-wrap {
-    display: flex; flex-direction: column; align-items: center; gap: 8px;
-    padding: 8px 2px 4px; min-height: 100%;
+    display: flex; flex-direction: column; gap: 10px; padding: 4px 4px 4px; min-height: 100%;
+    width: 100%; max-width: 520px; margin: 0 auto;
   }
-  .player-top { display: flex; flex-direction: column; align-items: center; gap: 6px; width: 100%; }
-  .player-controls { display: flex; flex-direction: column; align-items: center; gap: 10px; width: 100%; margin-top: auto; padding-top: 10px; }
+  .player-stage { flex: 1 1 0; min-height: 90px; position: relative; display: grid; place-items: center; color: var(--border-strong); }
+  .player-stage .svg-ico { width: 72px; height: 72px; stroke-width: 1.2; }
+  .player-art {
+    position: absolute; left: -20px; top: 0; width: calc(100% + 40px); height: calc(100% + 40px); object-fit: cover; object-position: center 25%;
+    -webkit-mask-image: linear-gradient(transparent, #000 14%, #000 45%, transparent);
+    mask-image: linear-gradient(transparent, #000 14%, #000 45%, transparent);
+  }
+  .player-top { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; width: 100%; position: relative; }
+  .player-controls { display: flex; flex-direction: column; align-items: center; gap: 12px; width: 100%; }
   .badge {
-    display: inline-block; font-size: 11.5px; padding: 4px 10px; border-radius: 999px;
-    background: var(--accent-soft); color: #a5b4fc; border: 1px solid rgba(99,102,241,0.35);
-    font-weight: 600;
+    display: inline-flex; align-items: center; gap: 6px; font-size: 13px; padding: 5px 10px; border-radius: 8px;
+    background: var(--surface-2); color: var(--text-2); font-weight: 700;
   }
-  .badge-ok { background: rgba(34,197,94,0.14); color: #86efac; border-color: rgba(34,197,94,0.35); }
+  .badge.butter { color: var(--butter); }
+  .badge-ok { background: var(--teal-bg); color: var(--teal-light); }
   .player-title {
-    font-size: 17px; font-weight: 700; text-align: center; line-height: 1.25;
+    font-family: var(--display); font-size: 32px; font-weight: 800; line-height: 1.02; letter-spacing: -0.03em; padding-bottom: 2px;
     display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
   }
-  .player-meta { font-size: 12.5px; color: var(--muted); text-align: center; }
+  .player-meta { font-size: 15px; color: var(--text-2); }
   .seek-wrap { width: 100%; }
   /* Custom 44px touch sliders */
   .range {
@@ -773,64 +784,66 @@ export function renderMobileAppHtml(cspNonce?: string): string {
     margin: 0;
   }
   .range::-webkit-slider-runnable-track {
-    height: 6px; border-radius: 999px; background: rgba(255,255,255,0.2);
+    height: 6px; border-radius: 3px;
+    background: linear-gradient(90deg, var(--accent) var(--fill, 0%), var(--border-strong) var(--fill, 0%));
   }
   .range::-webkit-slider-thumb {
     -webkit-appearance: none; appearance: none;
     width: 24px; height: 24px; border-radius: 999px;
-    background: #fff; border: 3px solid var(--accent); margin-top: -9px;
-    box-shadow: 0 2px 8px rgba(0,0,0,0.45);
+    background: var(--accent); border: 0; margin-top: -9px;
   }
-  .time-row { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); margin-top: -8px; }
-  .transport { display: flex; align-items: center; gap: 18px; }
+  .time-row { display: flex; justify-content: space-between; font-size: 14px; font-weight: 600; color: var(--text-2); margin-top: -4px; }
+  .transport { display: flex; align-items: center; justify-content: center; gap: clamp(8px, 3.4vw, 16px); width: 100%; }
   .tr-sec {
-    min-height: 46px; min-width: 78px; padding: 0 12px; border-radius: 12px;
-    background: var(--surface); border: 1px solid var(--border); font-size: 14px; font-weight: 600;
+    width: 56px; height: 56px; padding: 0; border-radius: 50%; background: var(--surface-2);
+    display: grid; place-items: center; flex-shrink: 0;
   }
+  .tr-sec .svg-ico { width: 28px; height: 28px; }
   .tr-main {
-    width: 58px; height: 58px; border-radius: 999px; background: var(--accent); color: #fff;
-    font-size: 22px; display: grid; place-items: center; box-shadow: 0 0 22px rgba(99,102,241,0.5);
+    width: 78px; height: 78px; padding: 0; border-radius: 50%; background: var(--text); color: var(--bg);
+    display: grid; place-items: center; flex-shrink: 0;
   }
+  .tr-main .svg-ico { width: 40px; height: 40px; }
   .vol-row { display: flex; align-items: center; gap: 8px; width: 100%; font-size: 14px; color: var(--muted); }
   .vol-row .range { flex: 1; min-width: 0; width: auto; }
-  .player-actions { display: grid; grid-template-columns: repeat(2, 1fr); gap: 7px; width: 100%; }
+  .player-actions { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; width: 100%; }
   .act-chip {
-    min-height: 44px; padding: 8px 10px; border-radius: 12px;
-    background: var(--surface); border: 1px solid var(--border);
-    font-size: 13px; font-weight: 600; text-align: center;
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    grid-column: span 2; min-width: 0; min-height: 48px; padding: 0 10px; border-radius: 24px;
+    background: var(--surface-2); font-size: 14px; font-weight: 600;
+    display: flex; align-items: center; justify-content: center; gap: 7px; white-space: nowrap;
   }
-  .act-chip.active { border-color: var(--accent); background: var(--accent-soft); color: #fff; }
-  .act-chip.handoff { grid-column: 1 / -1; background: var(--phone-soft); border-color: rgba(16,185,129,0.45); color: #6ee7b7; }
-  .act-chip.stop { color: #fca5a5; border-color: rgba(239,68,68,0.35); background: rgba(239,68,68,0.1); }
-  .act-chip.stop.armed { background: var(--danger); color: #fff; border-color: var(--danger); }
+  .act-chip span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .act-chip.half { grid-column: span 3; }
+  .act-chip.active { background: var(--teal-bg); color: var(--teal-light); }
+  .act-chip.handoff { grid-column: span 4; background: var(--teal-bg); color: var(--teal-light); font-weight: 700; }
+  .act-chip.stop { background: var(--danger-bg); color: var(--pink-light); font-weight: 700; }
+  .act-chip.stop.armed { grid-column: 1 / -1; background: var(--pink); color: #22050e; }
 
   /* Edge-to-edge slim mini-player with top 2px progress bar */
   .mini {
-    position: relative; padding: 6px 12px 5px; background: rgba(20,24,36,0.98);
-    border-top: 1px solid rgba(99,102,241,0.38);
-    display: flex; align-items: center; gap: 10px; flex-shrink: 0;
+    position: relative; margin: 0 12px 10px; padding: 9px 9px 13px 14px; border-radius: 18px; overflow: hidden;
+    background: var(--surface-2); display: flex; align-items: center; gap: 12px; flex-shrink: 0;
   }
   .mini.hidden { display: none; }
-  .mini-prog { position: absolute; top: 0; left: 0; right: 0; height: 2px; background: rgba(255,255,255,0.08); }
+  .mini-prog { position: absolute; bottom: 0; left: 0; right: 0; height: 4px; background: var(--border-strong); }
   .mini-prog-fill { height: 100%; width: 0%; background: var(--accent); transition: width 0.3s linear; }
-  .mini-text { flex: 1; min-width: 0; min-height: 44px; text-align: left; display: flex; flex-direction: column; justify-content: center; }
-  .mini-t { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .mini-s { font-size: 11.5px; color: var(--muted); }
-  .mini-btn { width: 44px; height: 44px; flex-shrink: 0; border-radius: 12px; background: var(--accent); color: #fff; display: grid; place-items: center; font-size: 16px; }
+  .mini-text { flex: 1; min-width: 0; min-height: 44px; padding: 0; text-align: left; display: flex; flex-direction: column; justify-content: center; }
+  .mini-t { font-size: 15px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mini-s { font-size: 13px; color: var(--muted); margin-top: 2px; }
+  .mini-btn { width: 44px; height: 44px; flex-shrink: 0; padding: 0; border-radius: 50%; background: var(--text); color: var(--bg); display: grid; place-items: center; }
 
   .tabbar {
     display: grid; grid-template-columns: repeat(3, 1fr);
     padding: 6px max(8px, env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
-    background: var(--glass); backdrop-filter: saturate(180%) blur(20px); -webkit-backdrop-filter: saturate(180%) blur(20px);
-    border-top: 1px solid var(--border); flex-shrink: 0;
+    background: var(--bg); border-top: 1px solid var(--border); flex-shrink: 0;
   }
   .tab {
-    min-height: 46px; display: flex; flex-direction: column; align-items: center; justify-content: center;
-    gap: 3px; font-size: 11px; font-weight: 500; color: var(--muted); padding: 2px;
-    transition: color 0.15s;
+    min-height: 54px; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 4px; font-size: 12px; font-weight: 600; color: var(--muted); padding: 0;
   }
-  .tab.active { color: var(--accent-hover); font-weight: 600; }
+  .tab .svg-ico { width: 60px; height: 32px; padding: 4px 0; border-radius: 16px; }
+  .tab.active { color: var(--text); }
+  .tab.active .svg-ico { background: var(--accent-soft); color: var(--accent); }
 
   /* 3-zone sticky Bottom Sheets with smooth slide-up */
   .backdrop {
@@ -841,79 +854,81 @@ export function renderMobileAppHtml(cspNonce?: string): string {
   .backdrop.open { display: flex; }
   .sheet {
     width: 100%; max-width: 680px; max-height: 88dvh;
-    background: #141822; border-top-left-radius: 22px; border-top-right-radius: 22px;
-    border-top: 1px solid rgba(255,255,255,0.14);
+    background: var(--surface); border-radius: 30px 30px 0 0;
     display: flex; flex-direction: column; overflow: hidden;
     transform: translateY(0); transition: transform 0.2s cubic-bezier(0.22,1,0.36,1);
   }
   .sheet-head {
     flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px;
-    padding: 10px 12px 8px 16px; border-bottom: 1px solid var(--border);
-    position: relative; touch-action: none;
+    padding: 20px 16px 12px 20px; position: relative; touch-action: none;
   }
   .sheet-head-title {
-    font-size: 15px; font-weight: 700; min-width: 0; flex: 1;
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    font-family: var(--display); font-size: 25px; line-height: 1.1; font-weight: 800; letter-spacing: -0.02em; min-width: 0; flex: 1;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
   }
   .handle-bar {
     position: absolute; top: 5px; left: 50%; transform: translateX(-50%);
-    width: 38px; height: 4px; border-radius: 99px; background: rgba(255,255,255,0.22);
+    width: 38px; height: 4px; border-radius: 2px; background: var(--border-strong);
   }
   .sheet-close-x {
-    width: 44px; height: 44px; flex-shrink: 0; border-radius: 999px;
-    background: var(--surface-2); border: 1px solid var(--border);
-    display: grid; place-items: center; font-size: 16px; color: var(--muted);
+    width: 44px; height: 44px; flex-shrink: 0; border-radius: 50%; padding: 0;
+    background: var(--surface-2); display: grid; place-items: center; color: var(--text-2);
   }
   .sheet-body {
     flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior-y: contain;
-    -webkit-overflow-scrolling: touch; padding: 12px 14px;
+    -webkit-overflow-scrolling: touch; padding: 6px 20px 16px;
   }
-  .sheet-foot {
-    flex-shrink: 0; padding: 10px 14px calc(10px + env(safe-area-inset-bottom));
-    border-top: 1px solid var(--border); background: #141822;
-  }
+  .sheet-foot { flex-shrink: 0; padding: 12px 20px calc(14px + env(safe-area-inset-bottom)); background: var(--surface); }
   .sheet-foot .btn-primary:last-child,
   .sheet-foot .btn-hls:last-child,
   .sheet-foot .row-btns:last-child { margin-bottom: 0; }
 
   .btn-primary {
-    width: 100%; min-height: 46px; padding: 11px 12px; border-radius: 12px; background: var(--accent); color: #fff;
-    font-weight: 700; font-size: 14.5px; margin-bottom: 8px;
-    display: flex; align-items: center; justify-content: center; gap: 6px;
+    width: 100%; min-height: 56px; padding: 8px 14px; border-radius: 28px; background: var(--accent); color: var(--accent-ink);
+    font-weight: 700; font-size: 16px; margin-bottom: 10px;
+    display: flex; align-items: center; justify-content: center; gap: 8px; text-align: center;
   }
   .btn-sec {
-    min-height: 44px; padding: 10px 12px; border-radius: 11px; background: var(--surface-2);
-    border: 1px solid var(--border); font-size: 13.5px; font-weight: 600;
-    display: flex; align-items: center; justify-content: center; gap: 6px;
+    min-height: 50px; padding: 6px 12px; border-radius: 25px; background: var(--surface-2); color: var(--text);
+    font-size: 15px; font-weight: 700;
+    display: flex; align-items: center; justify-content: center; gap: 8px; text-align: center;
   }
-  .btn-sec.armed { background: rgba(99,102,241,0.25); border-color: var(--accent); color: #fff; }
+  .btn-sec.armed { background: var(--accent-soft); box-shadow: inset 0 0 0 2px var(--accent); }
   .btn-hls {
-    width: 100%; min-height: 46px; padding: 10px 10px; border-radius: 12px; text-align: center;
-    font-weight: 700; font-size: 13.5px;
-    background: var(--phone-soft); border: 1px solid rgba(16,185,129,0.45); color: #6ee7b7;
-    display: flex; align-items: center; justify-content: center; gap: 6px;
+    width: 100%; min-height: 50px; padding: 6px 12px; border-radius: 25px; background: var(--surface-2); color: var(--text);
+    font-size: 15px; font-weight: 700;
+    display: flex; align-items: center; justify-content: center; gap: 8px; text-align: center;
   }
   .btn-vlc {
-    width: 100%; min-height: 46px; padding: 10px 10px; border-radius: 12px; text-align: center;
-    text-decoration: none; font-weight: 700; font-size: 13.5px;
-    background: var(--vlc-soft); border: 1px solid rgba(249,115,22,0.45); color: #fdba74;
-    display: flex; align-items: center; justify-content: center; gap: 6px;
+    width: 100%; text-decoration: none; min-height: 50px; padding: 6px 12px; border-radius: 25px; background: var(--surface-2); color: var(--text);
+    font-size: 15px; font-weight: 700;
+    display: flex; align-items: center; justify-content: center; gap: 8px; text-align: center;
   }
+  .sheet-foot > .btn-hls:first-child, .sheet-foot > .btn-vlc:first-child, #vlcOpenLink { min-height: 56px; border-radius: 28px; background: var(--accent); color: var(--accent-ink); font-size: 16px; }
   .btn-primary:active, .btn-sec:active, .btn-hls:active, .btn-vlc:active { transform: scale(0.98); }
-  .detail-head { display: flex; gap: 12px; margin-bottom: 12px; }
-  .detail-poster { width: 82px; aspect-ratio: 2/3; border-radius: 11px; object-fit: cover; background: #1c202c; flex-shrink: 0; }
-  .detail-meta { min-width: 0; flex: 1; }
-  .detail-meta h3 { margin: 0 0 5px; font-size: 16px; line-height: 1.25; }
-  .detail-meta .sub { font-size: 12px; color: var(--muted); margin-bottom: 6px; line-height: 1.35; }
-  .imdb-link {
-    display: inline-flex; align-items: center; gap: 4px; min-height: 36px;
-    font-size: 12px; font-weight: 700; padding: 0 10px; border-radius: 999px;
-    background: rgba(245,197,24,0.16); color: #f5c518; border: 1px solid rgba(245,197,24,0.4);
-    text-decoration: none;
+  .detail-head { position: relative; margin: 0 -20px 14px; padding: 90px 20px 0; min-height: 0; }
+  .detail-head.has-art { padding-top: min(44dvh, 340px); }
+  .detail-head .detail-meta { position: relative; }
+  /* Fiche : l'affiche occupe le haut de la feuille, le titre se pose dessus. */
+  #detailSheet .sheet { height: calc(100dvh - env(safe-area-inset-top) - 12px); max-height: none; position: relative; }
+  #detailSheet .sheet-head { position: absolute; top: 0; left: 0; right: 0; z-index: 3; }
+  #detailSheet .sheet-head-title { visibility: hidden; }
+  #detailSheet .sheet-close-x { background: var(--bg); color: var(--text); }
+  #detailSheet .sheet-body { padding-top: 0; }
+  .detail-poster {
+    position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: cover; object-position: center 22%;
+    -webkit-mask-image: linear-gradient(#000 45%, transparent 96%); mask-image: linear-gradient(#000 45%, transparent 96%);
   }
-  .meta-line { font-size: 13px; color: var(--muted); line-height: 1.45; margin: 8px 0 0; }
-  .meta-line strong { color: #cbd5e1; }
-  .row-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px; }
+  .detail-meta { min-width: 0; }
+  .detail-meta h3 { margin: 0 0 10px; font-family: var(--display); font-size: 40px; line-height: 0.98; font-weight: 800; letter-spacing: -0.03em; overflow-wrap: break-word; }
+  .detail-meta .sub { font-size: 15px; color: var(--text-2); margin-bottom: 12px; line-height: 1.4; }
+  .imdb-link {
+    display: inline-flex; align-items: center; min-height: 44px; padding: 0 6px;
+    font-size: 14px; font-weight: 700; color: var(--butter);
+  }
+  .meta-line { font-size: 15px; color: var(--text-2); line-height: 1.45; margin: 10px 0 0; }
+  .meta-line strong { color: var(--muted); font-weight: 600; }
+  .row-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px; }
 
   /* Safari HLS Player Sheet (opaque cinema backdrop so header/logo never leaks at top) */
   #hlsSheet { background: #000; }
@@ -934,15 +949,14 @@ export function renderMobileAppHtml(cspNonce?: string): string {
   }
   .hls-play-overlay.show { display: grid; }
   .hls-play-overlay button {
-    min-height: 52px; padding: 0 22px; border-radius: 999px;
-    background: var(--phone); color: #052e16; font-weight: 800; font-size: 15px;
-    box-shadow: 0 6px 24px rgba(0,0,0,0.55);
+    min-height: 56px; padding: 0 24px; border-radius: 28px; display: flex; align-items: center; gap: 8px;
+    background: var(--accent); color: var(--accent-ink); font-weight: 700; font-size: 16px;
   }
   .hls-note {
-    margin: 0 0 8px; padding: 9px 11px; border-radius: 10px; font-size: 12.5px; line-height: 1.4;
-    background: var(--surface-2); border: 1px solid var(--border); color: var(--muted); text-align: center;
+    margin: 0 0 10px; padding: 12px 16px; border-radius: 16px; font-size: 14px; line-height: 1.45;
+    background: var(--surface-2); color: var(--text-2);
   }
-  .hls-note.err { border-color: rgba(239,68,68,0.45); color: #fca5a5; }
+  .hls-note.err { background: var(--danger-bg); color: var(--pink-light); }
   .hls-seek-lbl { font-size: 11.5px; color: var(--muted); margin-bottom: 2px; display: flex; justify-content: space-between; align-items: center; }
   .hls-jump-row { display: flex; gap: 8px; margin: 6px 0 10px; }
   .hls-jump-row button { flex: 1; min-height: 44px; }
@@ -958,45 +972,48 @@ export function renderMobileAppHtml(cspNonce?: string): string {
   }
 
   .ref-status {
-    margin: 0 0 10px; padding: 10px 12px; border-radius: 12px; font-size: 13px; line-height: 1.4;
-    background: var(--surface-2); border: 1px solid var(--border); color: var(--muted);
+    margin: 0 0 12px; padding: 12px 16px; border-radius: 16px; font-size: 14px; line-height: 1.45;
+    background: var(--surface-2); color: var(--text-2);
   }
-  .ref-status.ok { border-color: rgba(34,197,94,0.35); color: #86efac; }
-  .ref-status.err { border-color: rgba(239,68,68,0.35); color: #fca5a5; }
+  .fb-status { display: none; padding: 12px 16px; border-radius: 16px; font-size: 14px; line-height: 1.45; background: var(--surface-2); color: var(--text-2); }
+  .fb-status a { color: inherit; font-weight: 700; }
+  .ref-status.ok, .fb-status.ok { background: var(--teal-bg); color: var(--teal-light); }
+  .ref-status.err, .fb-status.err { background: var(--danger-bg); color: var(--pink-light); }
+  .fb-status.warn { color: var(--butter); }
+  .fb-field { width: 100%; padding: 13px 16px; border-radius: 18px; border: 1.5px solid var(--border-strong); background: var(--bg); color: var(--text); font: 500 16px var(--font); outline: none; resize: vertical; }
+  .fb-field::placeholder { color: var(--muted); }
+  .fb-field:focus { border-color: var(--accent); }
 
   .pwr-btn {
-    width: 100%; min-height: 48px; padding: 12px 14px; border-radius: 13px; margin-bottom: 8px;
-    background: var(--surface-2); border: 1px solid var(--border);
-    display: flex; align-items: center; gap: 10px; font-size: 14.5px; font-weight: 600;
+    width: 100%; min-height: 58px; padding: 0 18px; border-radius: 20px; margin-bottom: 8px; text-align: left;
+    background: var(--surface-2); display: flex; align-items: center; gap: 14px; font-size: 16px; font-weight: 600;
   }
-  .pwr-btn.sleep { background: rgba(99,102,241,0.16); border-color: rgba(99,102,241,0.4); }
-  .pwr-btn.shutdown { background: var(--danger-soft); border-color: rgba(239,68,68,0.4); color: #fecaca; }
-  .confirm-box {
-    margin: 10px 0 4px; padding: 13px; border-radius: 14px;
-    background: rgba(239,68,68,0.12); border: 1px solid rgba(239,68,68,0.4); text-align: center;
-  }
+  .menu-lbl { margin: 18px 0 10px; font-size: 15px; font-weight: 600; color: var(--muted); }
+  .pwr-btn.shutdown { background: var(--danger-bg); color: var(--pink-light); }
+  .confirm-box { margin: 10px 0 4px; padding: 16px; border-radius: 20px; background: var(--danger-bg); text-align: center; }
   .confirm-box p { margin: 0 0 10px; font-size: 14px; font-weight: 600; }
   .confirm-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-  .btn-cancel { min-height: 44px; padding: 10px; border-radius: 10px; background: var(--surface-2); font-weight: 600; font-size: 14px; }
-  .btn-confirm { min-height: 44px; padding: 10px; border-radius: 10px; background: var(--danger); color: #fff; font-weight: 600; font-size: 14px; }
+  .btn-cancel { min-height: 48px; padding: 10px; border-radius: 24px; background: var(--surface-2); font-weight: 700; font-size: 15px; }
+  .btn-confirm { min-height: 48px; padding: 10px; border-radius: 24px; background: var(--pink); color: #22050e; font-weight: 700; font-size: 15px; }
 
   /* Toast pinned to TOP so it never overlaps mini-player or sheet footers */
   .toast {
     position: fixed; left: 50%; top: calc(env(safe-area-inset-top) + 10px); transform: translateX(-50%);
-    background: rgba(20,24,34,0.96); border: 1px solid rgba(99,102,241,0.55);
-    color: var(--text); padding: 10px 14px; border-radius: 12px; font-size: 13px; font-weight: 500;
+    background: var(--surface-2); border: 2px solid var(--accent);
+    color: var(--text); padding: 11px 18px; border-radius: 18px; font-size: 14px; font-weight: 600;
     z-index: 90; max-width: 92vw; text-align: center; display: none; pointer-events: none;
     box-shadow: 0 10px 30px rgba(0,0,0,0.55);
   }
   .toast.show { display: block; }
-  .empty { text-align: center; color: var(--muted); font-size: 14px; padding: 28px 14px; line-height: 1.5; }
+  .empty { text-align: center; color: var(--muted); font-size: 16px; padding: 36px 14px; line-height: 1.5; }
+  .empty-ico { display: grid; place-items: center; margin-bottom: 14px; color: var(--border-strong); }
+  .empty-ico .svg-ico { width: 56px; height: 56px; stroke-width: 1.4; }
+  .empty-title { display: block; font: 700 22px/1.15 var(--display); color: var(--text); margin-bottom: 8px; }
   .loading-fade { opacity: 0.55; transition: opacity 0.15s; }
 
   /* --- Responsive breakpoints: iPhone Plus / Pro Max (412px+), Landscape (640px+), iPad (880px+) --- */
   @media (min-width: 412px) {
-    .poster-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
-    .detail-poster { width: 98px; }
-    .card-title { font-size: 12px; }
+    .detail-meta h3 { font-size: 44px; }
   }
   @media (min-width: 640px) {
     .panel { padding: 4px max(18px, env(safe-area-inset-right)) 16px max(18px, env(safe-area-inset-left)); }
@@ -1004,70 +1021,80 @@ export function renderMobileAppHtml(cspNonce?: string): string {
     .pills-wrap, .source-bar, .lang-bar { margin-left: 0; margin-right: 0; padding-left: 0; padding-right: 0; }
     .pills-wrap::after { display: none; }
     .search-sticky { margin-left: -18px; margin-right: -18px; padding-left: 18px; padding-right: 18px; }
-    .poster-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 11px; }
+    .poster-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
     .live-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
     .guide-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
     .cat-bar { grid-template-columns: minmax(220px, 1.4fr) minmax(160px, 0.9fr); max-width: 560px; }
-    .card-title { font-size: 12.5px; }
-    .detail-poster { width: 112px; }
-    .player-wrap { max-width: 520px; margin: 0 auto; }
   }
   @media (min-width: 720px) and (min-height: 580px) {
     .backdrop { align-items: center; padding: 20px; }
-    .sheet { border-radius: 22px; border: 1px solid rgba(255,255,255,0.14); max-height: 84dvh; }
+    .sheet { border-radius: 30px; max-height: 84dvh; }
+    #detailSheet .sheet { height: 84dvh; }
     #hlsSheet { padding: 0; align-items: flex-end; }
   }
   @media (min-width: 880px) {
-    .poster-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; }
+    .poster-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
     .cat-opt-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   }
   @media (min-width: 1060px) {
     .poster-grid { grid-template-columns: repeat(7, minmax(0, 1fr)); }
     .live-list { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   }
-  /* Compact chrome in phone landscape so maximum vertical area stays for catalog browsing */
+  /* Petits écrans (iPhone SE dans Safari) : tout tient sans défilement. */
+  @media (orientation: portrait) and (max-height: 620px) {
+    .remote-wrap { gap: 7px; }
+    .remote-switch button { min-height: 40px; }
+    .dpad { width: 148px; }
+    .dpad-ok { font-size: 20px; }
+    .quick-btn { min-height: 44px; flex-direction: row; gap: 8px; }
+    .tv-send-box input, .tv-send-box button, .vol-pill button { min-height: 44px; height: 44px; }
+    .vol-hint { padding: 4px 0; }
+    .player-title { font-size: 24px; }
+    .player-stage { min-height: 0; }
+    .player-stage > .svg-ico { display: none; }
+    .player-controls { gap: 8px; }
+    .tr-main { width: 64px; height: 64px; }
+    .act-chip { min-height: 44px; }
+  }
+  /* Téléphone à l'horizontale : barres compactes, télécommande sur deux colonnes. */
   @media (orientation: landscape) and (max-height: 500px) {
     .header { padding-top: calc(env(safe-area-inset-top) + 3px); padding-bottom: 3px; }
-    .brand { font-size: 16px; min-height: 34px; }
-    .cast-pill, .icon-btn { min-height: 34px; height: 34px; }
-    .icon-btn { width: 34px; }
+    .brand.is-title { font-size: 22px; }
     .search-sticky { padding-top: 2px; padding-bottom: 4px; margin-bottom: 5px; }
-    .search-input { height: 38px; }
-    .search-clear { height: 38px; }
-    .pill { min-height: 34px; font-size: 12.5px; }
+    .search-input { height: 44px; }
+    .search-clear { width: 40px; height: 40px; }
     .tabbar { padding-top: 3px; padding-bottom: calc(4px + env(safe-area-inset-bottom)); }
-    .tab { flex-direction: row; gap: 6px; min-height: 36px; font-size: 12px; }
-    .mini { padding: 3px 12px; }
-    .mini-text { min-height: 36px; }
-    .mini-btn { width: 36px; height: 36px; }
-    .scroll-top-btn { bottom: calc(52px + env(safe-area-inset-bottom)); }
-    body.mini-shown .scroll-top-btn { bottom: calc(98px + env(safe-area-inset-bottom)); }
+    .tab { flex-direction: row; gap: 4px; min-height: 40px; }
+    .tab .svg-ico { width: 44px; height: 28px; padding: 3px 0; }
+    .mini { margin-bottom: 5px; padding: 3px 5px 7px 14px; }
+    .scroll-top-btn { bottom: calc(56px + env(safe-area-inset-bottom)); }
+    body.mini-shown .scroll-top-btn { bottom: calc(118px + env(safe-area-inset-bottom)); }
+    .remote-wrap { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 24px; row-gap: 8px; align-content: center; max-width: 640px; }
+    .dpad { width: clamp(150px, 48dvh, 220px); grid-row: 1 / span 5; align-self: center; }
+    .quick-btn { min-height: 44px; flex-direction: row; gap: 8px; }
+    .vol-hint { padding: 4px 0; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { transition: none !important; animation-duration: 3s !important; }
   }
 </style>
 </head>
 <body>
   <header class="header">
-    <button type="button" class="brand" id="brandReconnect" aria-label="Reconnecter TV2026">
+    <button type="button" class="brand is-title" id="brandReconnect" title="Reconnecter">
+      ${LOGO_SVG}
+      <span id="screenTitle">Bibliothèque</span>
       <span class="dot" id="connDot"></span>
-      <span>TV2026</span>
       <span class="status-txt" id="connTxt">Hors ligne</span>
     </button>
     <div class="header-actions">
-      <button type="button" class="cast-pill mode-pc" id="openTarget" aria-label="Choisir l’écran de lecture">
-        <svg class="svg-ico svg-ico-sm" viewBox="0 0 24 24"><path d="M2 8V6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-6"/><path d="M2 12a9 9 0 0 1 8 8"/><path d="M2 16a5 5 0 0 1 4 4"/><line x1="2" y1="20" x2="2.01" y2="20"/></svg>
+      <button type="button" class="cast-pill" id="openTarget" aria-label="Choisir l’écran de lecture">
+        <span id="castPillIco">${icon('pc')}</span>
         <span id="castPillLabel">PC</span>
         <span class="tv-dot" id="tizenDot"></span>
-        <svg class="svg-ico svg-ico-sm" style="width:13px;height:13px;opacity:0.65" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>
+        ${icon('chevron', 'svg-ico-sm')}
       </button>
-      <button type="button" class="icon-btn" id="openFeedback" aria-label="Envoyer un retour ou signaler un bug">
-        <svg class="svg-ico" viewBox="0 0 24 24"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5Z"/></svg>
-      </button>
-      <button type="button" class="icon-btn" id="openRefresh" aria-label="Mettre à jour les catalogues">
-        <span id="refreshIco"><svg class="svg-ico" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg></span>
-      </button>
-      <button type="button" class="icon-btn power" id="openPower" aria-label="Alimentation du PC">
-        <svg class="svg-ico" viewBox="0 0 24 24"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>
-      </button>
+      <button type="button" class="icon-btn" id="openMenu" aria-label="Plus d’options">${icon('more')}</button>
     </div>
   </header>
 
@@ -1075,8 +1102,8 @@ export function renderMobileAppHtml(cspNonce?: string): string {
     <!-- Tab 1: Catalogue (scrollable pills + sticky search + scope chips so iOS keyboard never drops) -->
     <section class="panel active" id="tabBrowse" aria-label="Catalogue">
       <div class="a2hs-tip" id="a2hsTip">
-        <span>📲 <strong>Créer l’app sur l’iPhone :</strong> touchez <strong>Partager</strong> puis <strong>Sur l’écran d’accueil</strong>.</span>
-        <button type="button" id="a2hsDismiss" aria-label="Masquer l’astuce">✕</button>
+        <span><strong>Installer Zapp :</strong> touche <strong>Partager</strong> puis <strong>Sur l’écran d’accueil</strong>.</span>
+        <button type="button" id="a2hsDismiss" aria-label="Masquer l’astuce">${icon('close')}</button>
       </div>
       <div class="pills-wrap">
         <div class="pills" id="sectionPills" role="tablist" aria-label="Sections">
@@ -1085,16 +1112,16 @@ export function renderMobileAppHtml(cspNonce?: string): string {
           <button type="button" class="pill" data-sec="series">Séries</button>
           <button type="button" class="pill" data-sec="live">Direct</button>
           <button type="button" class="pill active" data-sec="library">Bibliothèque</button>
-          <button type="button" class="pill" data-sec="favorites">Favoris</button>
-          <button type="button" class="pill" data-sec="guide"><svg class="svg-ico svg-ico-sm" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>Guide TV</button>
+          <button type="button" class="pill" data-sec="favorites">Ma liste</button>
+          <button type="button" class="pill" data-sec="guide">Guide TV</button>
         </div>
       </div>
       <div class="source-bar" id="sourceBar" aria-label="Source IPTV"></div>
       <div class="search-sticky">
         <form class="search-wrap" id="searchForm" autocomplete="off">
-          <span class="search-ico"><svg class="svg-ico svg-ico-sm" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg></span>
+          <span class="search-ico">${icon('search')}</span>
           <input class="search-input" id="searchInput" type="search" inputmode="search" enterkeyhint="search" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="Rechercher dans ma bibliothèque…" />
-          <button type="button" class="search-clear" id="searchClear" aria-label="Effacer la recherche">✕</button>
+          <button type="button" class="search-clear" id="searchClear" aria-label="Effacer la recherche">${icon('close')}</button>
         </form>
         <div class="scope-chips" id="scopeChips" aria-label="Filtrer les résultats"></div>
         <div class="recent-box" id="recentSearches"></div>
@@ -1110,29 +1137,31 @@ export function renderMobileAppHtml(cspNonce?: string): string {
     <!-- Tab 2: D-Pad Remote (always mounted, zero vertical scroll) -->
     <section class="panel panel-flex" id="tabRemote" aria-label="Télécommande">
       <div class="remote-wrap">
-        <button type="button" class="remote-target-pill" id="remoteTargetBtn"><span class="tv-dot" id="remoteTizenDot"></span><span id="remoteTargetTxt">Pilotage : 🖥 PC</span></button>
+        <div class="remote-switch" role="group" aria-label="Écran piloté">
+          <button type="button" data-remote-target="samsung">${icon('tv')}<span>TV Samsung</span></button>
+          <button type="button" data-remote-target="pc">${icon('pc')}<span>PC</span></button>
+        </div>
         <div class="dpad" id="dpad">
-          <button type="button" class="dpad-btn dpad-up" data-nav="up" aria-label="Haut">▲</button>
-          <button type="button" class="dpad-btn dpad-down" data-nav="down" aria-label="Bas">▼</button>
-          <button type="button" class="dpad-btn dpad-left" data-nav="left" aria-label="Gauche">◀</button>
-          <button type="button" class="dpad-btn dpad-right" data-nav="right" aria-label="Droite">▶</button>
+          <button type="button" class="dpad-btn dpad-up" data-nav="up" aria-label="Haut">${icon('up')}</button>
+          <button type="button" class="dpad-btn dpad-down" data-nav="down" aria-label="Bas">${icon('down')}</button>
+          <button type="button" class="dpad-btn dpad-left" data-nav="left" aria-label="Gauche">${icon('left')}</button>
+          <button type="button" class="dpad-btn dpad-right" data-nav="right" aria-label="Droite">${icon('right')}</button>
           <button type="button" class="dpad-ok" data-nav="ok">OK</button>
         </div>
         <div class="quick-row">
-          <button type="button" class="quick-btn" data-nav="back"><span style="font-size:17px">←</span>Retour</button>
-          <button type="button" class="quick-btn" data-nav="home"><span style="font-size:17px">⌂</span>Accueil</button>
-          <button type="button" class="quick-btn" id="toggleTvKbd"><span style="font-size:17px">⌨</span>Clavier TV</button>
+          <button type="button" class="quick-btn" data-nav="back">${icon('back')}Retour</button>
+          <button type="button" class="quick-btn" data-nav="home">${icon('home')}Accueil</button>
         </div>
         <form class="tv-send-box" id="tvSearchForm">
-          <input id="tvQ" type="search" enterkeyhint="send" autocomplete="off" placeholder="Envoyer un texte à la TV…" />
-          <button type="submit">OK</button>
+          <input id="tvQ" type="search" enterkeyhint="send" autocomplete="off" aria-label="Texte à envoyer" placeholder="Écrire sur l’écran…" />
+          <button type="submit">Envoyer</button>
         </form>
-        <div class="vol-pill" id="remoteVolPill">
-          <button type="button" id="vDown">Vol −</button>
-          <button type="button" id="vMute">🔊 Son</button>
-          <button type="button" id="vUp">Vol +</button>
+        <div class="vol-pill" id="remoteVolPill" role="group" aria-label="Volume du PC">
+          <button type="button" id="vDown" aria-label="Baisser le son">${icon('volumeDown')}</button>
+          <button type="button" id="vMute" aria-label="Couper le son">${icon('mute')}</button>
+          <button type="button" id="vUp" aria-label="Monter le son">${icon('volumeUp')}</button>
         </div>
-        <div class="vol-hint" id="remoteVolHint" style="display:none">Volume : télécommande TV ou barre de son</div>
+        <div class="vol-hint" id="remoteVolHint" style="display:none">Le son se règle avec la télécommande de la TV.</div>
       </div>
     </section>
 
@@ -1146,20 +1175,20 @@ export function renderMobileAppHtml(cspNonce?: string): string {
       <div class="mini-t" id="miniTitle"></div>
       <div class="mini-s" id="miniSub"></div>
     </button>
-    <button type="button" class="mini-btn" id="miniToggle" aria-label="Lecture / Pause">⏸</button>
+    <button type="button" class="mini-btn" id="miniToggle" aria-label="Lecture / Pause">${icon('pause')}</button>
   </div>
 
   <nav class="tabbar" aria-label="Navigation">
     <button type="button" class="tab active" data-tab="browse">
-      <svg class="svg-ico svg-ico-lg" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+      ${icon('grid')}
       <span>Catalogue</span>
     </button>
     <button type="button" class="tab" data-tab="remote">
-      <svg class="svg-ico svg-ico-lg" viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="3"/><circle cx="12" cy="9" r="2.5"/><line x1="10" y1="16" x2="14" y2="16"/></svg>
+      ${icon('remote')}
       <span>Télécommande</span>
     </button>
     <button type="button" class="tab" data-tab="player">
-      <svg class="svg-ico svg-ico-lg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><polygon points="10 8.5 16 12 10 15.5 10 8.5" fill="currentColor" stroke="none"/></svg>
+      ${icon('playing')}
       <span>Lecture</span>
     </button>
   </nav>
@@ -1169,34 +1198,34 @@ export function renderMobileAppHtml(cspNonce?: string): string {
     <div class="sheet">
       <div class="sheet-head" data-swipe-close="targetSheet">
         <div class="handle-bar"></div>
-        <div class="sheet-head-title">Écran de lecture</div>
-        <button type="button" class="sheet-close-x" data-close-sheet aria-label="Fermer">✕</button>
+        <div class="sheet-head-title">Où regarder ?</div>
+        <button type="button" class="sheet-close-x" data-close-sheet aria-label="Fermer">${icon('close')}</button>
       </div>
       <div class="sheet-body">
         <div class="target-list" role="group" aria-label="Écran de lecture">
           <button type="button" class="target-opt" id="targetSamsung" data-target="samsung">
-            <span class="target-opt-ico"><svg class="svg-ico" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="18" x2="12" y2="21"/></svg></span>
+            <span class="target-opt-ico">${icon('tv')}</span>
             <span class="target-opt-meta">
               <span class="target-opt-title">TV Samsung <span class="tv-dot" id="targetSheetTizenDot"></span></span>
-              <span class="target-opt-sub" id="targetSamsungSub">Hors ligne — ouvrez TV2026 sur la TV</span>
+              <span class="target-opt-sub" id="targetSamsungSub">Hors ligne : ouvre Zapp sur la TV</span>
             </span>
-            <span class="target-opt-check">✓</span>
+            <span class="target-opt-check">${icon('check', 'svg-ico-lg')}</span>
           </button>
           <button type="button" class="target-opt" id="targetPc" data-target="pc">
-            <span class="target-opt-ico"><svg class="svg-ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M2 20h20"/></svg></span>
+            <span class="target-opt-ico">${icon('pc')}</span>
             <span class="target-opt-meta">
               <span class="target-opt-title">PC</span>
-              <span class="target-opt-sub">Application TV2026 sur l’ordinateur</span>
+              <span class="target-opt-sub">Dans TV2026, sur l’ordinateur</span>
             </span>
-            <span class="target-opt-check">✓</span>
+            <span class="target-opt-check">${icon('check', 'svg-ico-lg')}</span>
           </button>
           <button type="button" class="target-opt" id="targetPhone" data-target="phone">
-            <span class="target-opt-ico"><svg class="svg-ico" viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2.5"/><line x1="11" y1="18" x2="13" y2="18"/></svg></span>
+            <span class="target-opt-ico">${icon('phone')}</span>
             <span class="target-opt-meta">
-              <span class="target-opt-title">Cet iPhone</span>
-              <span class="target-opt-sub">Lecture directe ici (Safari ou VLC)</span>
+              <span class="target-opt-title">Ce téléphone</span>
+              <span class="target-opt-sub">Lecture ici, dans Safari ou VLC</span>
             </span>
-            <span class="target-opt-check">✓</span>
+            <span class="target-opt-check">${icon('check', 'svg-ico-lg')}</span>
           </button>
         </div>
       </div>
@@ -1209,7 +1238,7 @@ export function renderMobileAppHtml(cspNonce?: string): string {
       <div class="sheet-head" data-swipe-close="detailSheet">
         <div class="handle-bar"></div>
         <div class="sheet-head-title" id="detailTitle">Fiche</div>
-        <button type="button" class="sheet-close-x" data-close-sheet aria-label="Fermer">✕</button>
+        <button type="button" class="sheet-close-x" data-close-sheet aria-label="Fermer">${icon('close')}</button>
       </div>
       <div class="sheet-body" id="detailBody"></div>
       <div class="sheet-foot" id="detailFoot" style="display:none"></div>
@@ -1221,8 +1250,8 @@ export function renderMobileAppHtml(cspNonce?: string): string {
     <div class="sheet">
       <div class="sheet-head" data-swipe-close="hlsSheet">
         <div class="handle-bar"></div>
-        <div class="sheet-head-title" id="hlsTitle">Lecture sur cet iPhone</div>
-        <button type="button" class="sheet-close-x" data-close-sheet aria-label="Fermer">✕</button>
+        <div class="sheet-head-title" id="hlsTitle">Lecture sur ce téléphone</div>
+        <button type="button" class="sheet-close-x" data-close-sheet aria-label="Fermer">${icon('close')}</button>
       </div>
       <div class="sheet-body">
         <div style="text-align:center;margin-bottom:8px"><span class="badge" id="hlsBadge">Préparation…</span></div>
@@ -1230,31 +1259,31 @@ export function renderMobileAppHtml(cspNonce?: string): string {
         <div class="hls-video-box">
           <video id="hlsVideo" class="hls-video" controls playsinline webkit-playsinline preload="auto"></video>
           <div class="hls-play-overlay" id="hlsPlayOverlay">
-            <button type="button" id="hlsOverlayBtn">▶ Lancer la lecture</button>
+            <button type="button" id="hlsOverlayBtn">${icon('play')}Lancer la lecture</button>
           </div>
         </div>
         <div class="hls-jump-row" style="margin-top:0">
-          <button type="button" class="btn-sec" id="hlsFsBtn">⛶ Plein écran</button>
+          <button type="button" class="btn-sec" id="hlsFsBtn">${icon('fullscreen')}Plein écran</button>
         </div>
         <div id="hlsSeekWrap" style="display:none">
           <div class="hls-seek-lbl"><span>Aller à un moment</span><span id="hlsTimeSummary">00:00 / 00:00</span></div>
           <input type="range" class="range" id="hlsSeekBar" min="0" max="1" value="0" aria-label="Position dans la vidéo" />
           <div class="hls-jump-row">
-            <button type="button" class="btn-sec" id="hlsBack15">−15s</button>
-            <button type="button" class="btn-sec" id="hlsFwd30">+30s</button>
+            <button type="button" class="btn-sec" id="hlsBack15">−15 s</button>
+            <button type="button" class="btn-sec" id="hlsFwd30">+30 s</button>
           </div>
         </div>
         <div class="hls-audio-row" id="hlsAudioWrap" style="display:none">
-          <span>🎵 Audio :</span>
+          <span>Audio</span>
           <select class="cat-select" id="hlsAudioSel" aria-label="Piste audio"></select>
         </div>
-        <button type="button" class="btn-primary" id="hlsNextEpBtn" style="display:none;margin-bottom:8px">⏭ Épisode suivant</button>
-        <button type="button" class="btn-sec" id="hlsRetryBtn" style="display:none;width:100%;margin-bottom:8px">↻ Réessayer</button>
+        <button type="button" class="btn-primary" id="hlsNextEpBtn" style="display:none;margin-bottom:8px">${icon('next')}Épisode suivant</button>
+        <button type="button" class="btn-sec" id="hlsRetryBtn" style="display:none;width:100%;margin-bottom:8px">${icon('refresh')}Réessayer</button>
       </div>
       <div class="sheet-foot">
         <div class="row-btns" style="margin-bottom:0">
           <button type="button" class="btn-vlc" id="hlsSwitchVlc">Ouvrir dans VLC</button>
-          <button type="button" class="btn-sec" data-close-sheet>⏹ Fermer</button>
+          <button type="button" class="btn-sec" data-close-sheet>Fermer</button>
         </div>
       </div>
     </div>
@@ -1266,17 +1295,17 @@ export function renderMobileAppHtml(cspNonce?: string): string {
       <div class="sheet-head" data-swipe-close="vlcSheet">
         <div class="handle-bar"></div>
         <div class="sheet-head-title" id="vlcTitle">Ouvrir dans VLC</div>
-        <button type="button" class="sheet-close-x" data-close-sheet aria-label="Fermer">✕</button>
+        <button type="button" class="sheet-close-x" data-close-sheet aria-label="Fermer">${icon('close')}</button>
       </div>
       <div class="sheet-body">
         <div style="text-align:center;margin-bottom:10px"><span class="badge" id="vlcBadge"></span></div>
-        <a class="btn-vlc" id="vlcOpenLink" href="#" style="margin-bottom:8px">▶ Ouvrir dans VLC</a>
-        <button type="button" class="btn-primary" id="vlcNextEpBtn" style="display:none;margin-bottom:8px">⏭ Épisode suivant dans VLC</button>
-        <button type="button" class="btn-sec" style="width:100%" id="vlcCopyBtn">📋 Copier le lien réseau</button>
+        <a class="btn-vlc" id="vlcOpenLink" href="#" style="margin-bottom:10px">${icon('play')}Ouvrir dans VLC</a>
+        <button type="button" class="btn-primary" id="vlcNextEpBtn" style="display:none;margin-bottom:8px">${icon('next')}Épisode suivant dans VLC</button>
+        <button type="button" class="btn-sec" style="width:100%" id="vlcCopyBtn">${icon('copy')}Copier le lien réseau</button>
         <details class="vlc-details">
           <summary>Aide & lien réseau brut</summary>
           <p style="margin:4px 0 6px;line-height:1.4">
-            Nécessite l’application gratuite <strong>VLC for Mobile</strong>. Si VLC ne s’ouvre pas automatiquement, collez le lien ci-dessous dans VLC → Réseau → Ouvrir un flux réseau.
+            Nécessite l’application gratuite <strong>VLC for Mobile</strong>. Si VLC ne s’ouvre pas automatiquement, colle le lien ci-dessous dans VLC : Réseau, puis Ouvrir un flux réseau.
           </p>
           <div class="vlc-url-box" id="vlcUrlTxt"></div>
         </details>
@@ -1293,26 +1322,26 @@ export function renderMobileAppHtml(cspNonce?: string): string {
       <div class="sheet-head" data-swipe-close="feedbackSheet">
         <div class="handle-bar"></div>
         <div class="sheet-head-title">Envoyer un retour</div>
-        <button type="button" class="sheet-close-x" data-close-sheet aria-label="Fermer">✕</button>
+        <button type="button" class="sheet-close-x" data-close-sheet aria-label="Fermer">${icon('close')}</button>
       </div>
       <div class="sheet-body">
         <p style="margin:0 0 12px;font-size:13px;color:var(--muted);line-height:1.4">
-          Signalez un bug, un décalage son/image ou une idée — aucun compte requis, aucun identifiant IPTV envoyé.
+          Signale un bug, un décalage du son ou une idée. Pas besoin de compte, et aucun identifiant IPTV n’est envoyé.
         </p>
         <form id="fbForm" style="display:flex;flex-direction:column;gap:10px">
           <div style="display:flex;flex-wrap:wrap;gap:6px" id="fbCats">
-            <button type="button" class="pill active" data-fb-cat="bug">🐛 Bug</button>
-            <button type="button" class="pill" data-fb-cat="sync">🔊 Décalage son</button>
-            <button type="button" class="pill" data-fb-cat="feature">💡 Idée</button>
-            <button type="button" class="pill" data-fb-cat="other">💬 Autre</button>
+            <button type="button" class="pill active" data-fb-cat="bug">Bug</button>
+            <button type="button" class="pill" data-fb-cat="sync">Décalage son</button>
+            <button type="button" class="pill" data-fb-cat="feature">Idée</button>
+            <button type="button" class="pill" data-fb-cat="other">Autre</button>
           </div>
-          <input id="fbTitle" type="text" maxlength="120" placeholder="Résumé court (optionnel)" style="width:100%;padding:10px 12px;border-radius:10px;border:1px solid var(--border);background:var(--surface-sunken,#0b0d12);color:var(--text);font-size:16px" />
-          <textarea id="fbMessage" rows="4" maxlength="4000" required placeholder="Décrivez ce qui s’est passé (chaîne/film, TV ou iPhone)…" style="width:100%;padding:10px 12px;border-radius:10px;border:1px solid var(--border);background:var(--surface-sunken,#0b0d12);color:var(--text);font-size:16px;font-family:inherit;resize:vertical"></textarea>
+          <input id="fbTitle" type="text" maxlength="120" placeholder="Résumé court (optionnel)" class="fb-field" aria-label="Résumé" />
+          <textarea id="fbMessage" rows="4" maxlength="4000" required placeholder="Décris ce qui s’est passé : chaîne ou film, TV ou téléphone…" class="fb-field" aria-label="Message"></textarea>
           <label style="display:flex;align-items:flex-start;gap:8px;font-size:12px;color:var(--muted);line-height:1.35">
             <input id="fbLogs" type="checkbox" checked style="margin-top:2px;width:16px;height:16px" />
             <span>Joindre les 30 dernières lignes du journal PC (identifiants et URLs masqués).</span>
           </label>
-          <div id="fbStatus" style="display:none;padding:10px 12px;border-radius:10px;font-size:13px;line-height:1.4"></div>
+          <div id="fbStatus" class="fb-status"></div>
           <button type="submit" class="btn-primary" id="fbSubmit" style="width:100%">Envoyer le retour</button>
         </form>
       </div>
@@ -1328,21 +1357,21 @@ export function renderMobileAppHtml(cspNonce?: string): string {
       <div class="sheet-head" data-swipe-close="refreshSheet">
         <div class="handle-bar"></div>
         <div class="sheet-head-title">Mettre à jour les catalogues</div>
-        <button type="button" class="sheet-close-x" data-close-sheet aria-label="Fermer">✕</button>
+        <button type="button" class="sheet-close-x" data-close-sheet aria-label="Fermer">${icon('close')}</button>
       </div>
       <div class="sheet-body">
         <p style="margin:0 0 10px;font-size:13px;color:var(--muted);line-height:1.4">
-          Récupère les nouveaux titres depuis votre fournisseur (1 connexion séquentielle).
+          Récupère les nouveaux titres chez ton fournisseur, un catalogue après l’autre.
         </p>
         <div id="refreshStatusBox" class="ref-status" style="display:none"></div>
-        <button type="button" class="btn-primary" data-ref="all">↻ Tout mettre à jour</button>
+        <button type="button" class="btn-primary" data-ref="all">${icon('refresh')}Tout mettre à jour</button>
         <div class="row-btns">
-          <button type="button" class="btn-sec" data-ref="movie">🎬 Films</button>
-          <button type="button" class="btn-sec" data-ref="series">📺 Séries</button>
+          <button type="button" class="btn-sec" data-ref="movie">Films</button>
+          <button type="button" class="btn-sec" data-ref="series">Séries</button>
         </div>
         <div class="row-btns">
-          <button type="button" class="btn-sec" data-ref="live">📡 Direct (TV)</button>
-          <button type="button" class="btn-sec" data-ref="guide" id="refGuideBtn">📅 Guide TV</button>
+          <button type="button" class="btn-sec" data-ref="live">Direct</button>
+          <button type="button" class="btn-sec" data-ref="guide" id="refGuideBtn">Guide TV</button>
         </div>
       </div>
       <div class="sheet-foot">
@@ -1351,19 +1380,22 @@ export function renderMobileAppHtml(cspNonce?: string): string {
     </div>
   </div>
 
-  <!-- Power Sheet -->
-  <div class="backdrop" id="powerSheet">
+  <!-- Menu « Plus » : catalogue, retour, alimentation du PC -->
+  <div class="backdrop" id="menuSheet">
     <div class="sheet">
-      <div class="sheet-head" data-swipe-close="powerSheet">
+      <div class="sheet-head" data-swipe-close="menuSheet">
         <div class="handle-bar"></div>
-        <div class="sheet-head-title">Alimentation du PC</div>
-        <button type="button" class="sheet-close-x" data-close-sheet aria-label="Fermer">✕</button>
+        <div class="sheet-head-title">Plus</div>
+        <button type="button" class="sheet-close-x" data-close-sheet aria-label="Fermer">${icon('close')}</button>
       </div>
-      <div class="sheet-body" id="powerBody">
-        <button type="button" class="pwr-btn" data-pwr="quit">🚪 Quitter TV2026</button>
-        <button type="button" class="pwr-btn sleep" data-pwr="sleep" id="pwrSleep">🌙 Mettre le PC en veille</button>
-        <button type="button" class="pwr-btn shutdown" data-pwr="shutdown" id="pwrShutdown">⏻ Éteindre le PC</button>
-        <p id="pwrHint" style="display:none;margin:4px 0 8px;font-size:12.5px;color:var(--muted);text-align:center">
+      <div class="sheet-body" style="padding-bottom:calc(20px + env(safe-area-inset-bottom))">
+        <button type="button" class="pwr-btn" id="openRefresh"><span id="refreshIco">${icon('refresh')}</span>Mettre à jour le catalogue</button>
+        <button type="button" class="pwr-btn" id="openFeedback">${icon('message')}Envoyer un retour</button>
+        <h2 class="menu-lbl">Alimentation du PC</h2>
+        <button type="button" class="pwr-btn" data-pwr="quit">${icon('quit')}Quitter TV2026</button>
+        <button type="button" class="pwr-btn" data-pwr="sleep" id="pwrSleep">${icon('sleep')}Mettre en veille</button>
+        <button type="button" class="pwr-btn shutdown" data-pwr="shutdown" id="pwrShutdown">${icon('power')}Éteindre le PC</button>
+        <p id="pwrHint" style="display:none;margin:4px 0 8px;font-size:14px;color:var(--muted)">
           Veille et extinction disponibles uniquement sous Windows.
         </p>
         <div class="confirm-box" id="pwrConfirm" style="display:none">
@@ -1374,14 +1406,11 @@ export function renderMobileAppHtml(cspNonce?: string): string {
           </div>
         </div>
       </div>
-      <div class="sheet-foot">
-        <button type="button" class="btn-sec" style="width:100%" data-close-sheet>Fermer</button>
-      </div>
     </div>
   </div>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
-  <button type="button" class="scroll-top-btn" id="scrollTopBtn" aria-label="Revenir en haut">↑</button>
+  <button type="button" class="scroll-top-btn" id="scrollTopBtn" aria-label="Revenir en haut">${icon('up')}</button>
 
   <!-- Searchable Category Picker Sheet -->
   <div class="backdrop" id="catPickerSheet">
@@ -1389,7 +1418,7 @@ export function renderMobileAppHtml(cspNonce?: string): string {
       <div class="sheet-head" data-swipe-close="catPickerSheet">
         <div class="handle-bar"></div>
         <div class="sheet-head-title" id="catPickerTitle">Choisir une catégorie</div>
-        <button type="button" class="sheet-close-x" data-close-sheet aria-label="Fermer">✕</button>
+        <button type="button" class="sheet-close-x" data-close-sheet aria-label="Fermer">${icon('close')}</button>
       </div>
       <div class="sheet-body">
         <input type="search" class="cat-search-inp" id="catFilterInput" inputmode="search" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="Filtrer les catégories…" aria-label="Filtrer les catégories" />
@@ -1487,12 +1516,17 @@ const SECTION_PLACEHOLDERS = {
   movies: 'Chercher un film…',
   series: 'Chercher une série…',
   live: 'Chercher une chaîne en direct…',
-  favorites: 'Chercher dans mes favoris…',
+  favorites: 'Chercher dans ma liste…',
   library: 'Chercher dans ma bibliothèque…',
   guide: 'Match, film, chaîne (ex : ce soir, TF1)…'
 };
 
 const $ = (id) => document.getElementById(id);
+const ICONS = ${JSON.stringify(ICONS)};
+const JUMP = { back10: ${JSON.stringify(jumpIcon(10))}, fwd30: ${JSON.stringify(jumpIcon(30))} };
+const ic = (name, cls) => '<svg class="svg-ico' + (cls ? ' ' + cls : '') + '" viewBox="0 0 24 24" aria-hidden="true">' + (ICONS[name] || '') + '</svg>';
+/** Icône + libellé dans un bouton ; le libellé est toujours échappé. */
+const setIc = (el, name, label) => { if (el) el.innerHTML = ic(name) + '<span>' + esc(label) + '</span>'; };
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const normText = (s) => String(s ?? '').normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 const matchesQuery = (text, q) => {
@@ -1516,6 +1550,12 @@ const fmtDur = (sec) => {
   const m = Math.round(sec / 60), h = Math.floor(m / 60), r = m % 60;
   return h > 0 ? h + 'h' + String(r).padStart(2, '0') : m + ' min';
 };
+/** Partie parcourue d'un curseur (Safari ne la colore pas seul). */
+const paintRange = (el) => {
+  const max = Number(el.max) || 1;
+  el.style.setProperty('--fill', Math.max(0, Math.min(100, (Number(el.value) / max) * 100)) + '%');
+};
+document.addEventListener('input', (e) => { if (e.target.classList?.contains('range')) paintRange(e.target); });
 const canNativeHls = () => {
   const v = $('hlsVideo');
   return Boolean(v && (v.canPlayType('application/vnd.apple.mpegurl') || v.canPlayType('application/x-mpegURL')));
@@ -1595,8 +1635,8 @@ async function req(url, opts = {}) {
     return data;
   } catch (e) {
     if (externalSignal?.aborted) throw e;
-    if (e && e.name === 'AbortError') throw new Error('Délai dépassé — vérifiez le Wi-Fi et que TV2026 est ouvert.');
-    if (e instanceof TypeError) throw new Error('PC injoignable — vérifiez le Wi-Fi et que TV2026 est ouvert.');
+    if (e && e.name === 'AbortError') throw new Error('Délai dépassé — vérifie le Wi-Fi et que TV2026 est ouvert.');
+    if (e instanceof TypeError) throw new Error('PC injoignable — vérifie le Wi-Fi et que TV2026 est ouvert.');
     throw e;
   } finally {
     clearTimeout(timer);
@@ -1700,7 +1740,7 @@ function connectSse() {
       clearPendingIfStarted();
       renderMini();
       if (S.tab === 'player') renderPlayer();
-      if ($('vMute')) $('vMute').textContent = S.player.muted ? '🔇 Muet' : '🔊 Son';
+      renderRemoteMute();
       if (
         S.hls && !S.hls.local && S.hls.started &&
         S.player.source === 'stream' &&
@@ -1710,7 +1750,7 @@ function connectSse() {
         S.hls.preemptedByTv = true;
         $('hlsStatus').style.display = 'block';
         $('hlsStatus').className = 'hls-note err';
-        $('hlsStatus').textContent = 'Lecture interrompue car la TV utilise la connexion IPTV. Téléchargez cet épisode (⬇) pour regarder à deux.';
+        $('hlsStatus').textContent = 'Lecture interrompue car la TV utilise la connexion IPTV. Télécharge cet épisode pour regarder à deux.';
       }
     } catch {}
   });
@@ -1774,6 +1814,11 @@ window.addEventListener('online', onReturnForeground);
 window.addEventListener('offline', () => { S.connected = false; updateConn(); });
 window.addEventListener('blur', () => stopAllDpadRepeat());
 
+function renderRemoteMute() {
+  $('vMute').classList.toggle('is-muted', Boolean(S.player.muted));
+  $('vMute').setAttribute('aria-label', S.player.muted ? 'Remettre le son' : 'Couper le son');
+}
+
 function renderRefreshUi() {
   const ico = $('refreshIco');
   if (ico) ico.className = S.refresh.running ? 'spinning' : '';
@@ -1795,17 +1840,27 @@ function renderRefreshUi() {
 
 function updateConn() {
   $('connDot').className = 'dot' + (S.connected ? '' : ' off');
-  const txt = $('connTxt');
-  if (txt) {
-    txt.textContent = S.connected ? '' : 'Reconnexion…';
-    txt.classList.toggle('show', !S.connected);
-  }
+  const onRemote = S.tab === 'remote';
+  $('connTxt').textContent = S.connected ? 'Connecté' : 'Reconnexion…';
+  $('connTxt').style.color = S.connected ? 'var(--teal)' : '';
+  $('connTxt').classList.toggle('show', !S.connected || onRemote);
+  $('connDot').style.display = !S.connected || onRemote ? '' : 'none';
+}
+
+const SECTION_TITLES = { resume: 'Reprendre', movies: 'Films', series: 'Séries', live: 'Direct', library: 'Bibliothèque', favorites: 'Ma liste', guide: 'Guide TV' };
+/** Catalogue : le nom de la section sert de titre. Ailleurs : la marque. */
+function updateScreenTitle() {
+  const browse = S.tab === 'browse';
+  $('screenTitle').textContent = browse ? (SECTION_TITLES[S.section] || 'Catalogue') : 'Zapp';
+  $('brandReconnect').classList.toggle('is-title', browse);
+  $('openTarget').style.display = S.tab === 'remote' ? 'none' : '';
+  updateConn();
 }
 
 function modeTagLabel() {
-  if (S.target === 'phone') return '📱 iPhone';
-  if (S.target === 'samsung') return '📺 TV';
-  return '🖥 PC';
+  if (S.target === 'phone') return ic('phone', 'svg-ico-sm') + 'Ici';
+  if (S.target === 'samsung') return ic('tv', 'svg-ico-sm') + 'TV';
+  return ic('pc', 'svg-ico-sm') + 'PC';
 }
 
 function updateTargetUi() {
@@ -1814,10 +1869,10 @@ function updateTargetUi() {
   $('targetPhone').className = 'target-opt' + (S.target === 'phone' ? ' active-phone' : '');
   const tOnline = Boolean(S.tizen && S.tizen.online);
   if ($('openTarget')) {
-    $('openTarget').className = 'cast-pill ' + (S.target === 'samsung' ? 'mode-samsung' : S.target === 'phone' ? 'mode-phone' : 'mode-pc');
+    $('castPillIco').innerHTML = ic(S.target === 'samsung' ? 'tv' : S.target === 'phone' ? 'phone' : 'pc');
   }
   if ($('castPillLabel')) {
-    $('castPillLabel').textContent = S.target === 'samsung' ? 'TV' : S.target === 'phone' ? 'iPhone' : 'PC';
+    $('castPillLabel').textContent = S.target === 'samsung' ? 'TV' : S.target === 'phone' ? 'Ici' : 'PC';
   }
   if ($('tizenDot')) {
     $('tizenDot').className = 'tv-dot' + (tOnline ? ' online' : '');
@@ -1826,16 +1881,19 @@ function updateTargetUi() {
   if ($('targetSheetTizenDot')) $('targetSheetTizenDot').className = 'tv-dot' + (tOnline ? ' online' : '');
   if ($('targetSamsungSub')) {
     $('targetSamsungSub').textContent = tOnline
-      ? 'En ligne • Lecture directe sur votre TV'
-      : 'Hors ligne — ouvrez TV2026 sur votre TV';
+      ? 'En ligne'
+      : 'Hors ligne : ouvre Zapp sur la TV';
   }
-  if ($('remoteTizenDot')) $('remoteTizenDot').className = 'tv-dot' + (tOnline ? ' online' : '');
   const rScreen = getRemoteNavScreen();
-  if ($('remoteTargetTxt')) {
-    $('remoteTargetTxt').textContent = rScreen === 'samsung'
-      ? ('Pilotage : TV Samsung' + (tOnline ? '' : ' (hors ligne)'))
-      : 'Pilotage : PC';
-  }
+  document.querySelectorAll('[data-remote-target]').forEach((b) => {
+    const on = b.dataset.remoteTarget === rScreen;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
+  $('dpad').classList.toggle('offline', rScreen === 'samsung' && !tOnline);
+  $('remoteVolHint').textContent = tOnline
+    ? 'Le son se règle avec la télécommande de la TV.'
+    : 'TV hors ligne : ouvre Zapp sur la TV pour la piloter.';
   if ($('remoteVolPill') && $('remoteVolHint')) {
     const showPcVol = rScreen !== 'samsung';
     $('remoteVolPill').style.display = showPcVol ? 'grid' : 'none';
@@ -1844,7 +1902,7 @@ function updateTargetUi() {
   const lbl = modeTagLabel();
   const cls = 'mode-tag' + (S.target === 'phone' ? ' phone' : '');
   document.querySelectorAll('.mode-tag[data-auto-mode]').forEach((el) => {
-    el.textContent = lbl;
+    el.innerHTML = lbl;
     el.className = cls;
   });
 }
@@ -1860,12 +1918,12 @@ function setTarget(next) {
   updateTargetUi();
   if (S.target === 'samsung') {
     toast(S.tizen.online
-      ? 'Mode TV Samsung : la lecture se lance sur votre TV'
-      : 'Mode TV Samsung sélectionné (ouvrez TV2026 sur votre TV)');
+      ? 'La lecture se lance sur la TV'
+      : 'TV choisie. Ouvre Zapp sur la TV pour lancer la lecture');
   } else if (S.target === 'phone') {
-    toast('Mode iPhone : la lecture s’ouvre ici');
+    toast('La lecture s’ouvre sur ce téléphone');
   } else {
-    toast('Mode PC : la lecture se lance sur le PC');
+    toast('La lecture se lance sur le PC');
   }
 }
 
@@ -1899,7 +1957,7 @@ async function loadState() {
     $('pwrShutdown').disabled = !S.canPowerOff;
     $('pwrHint').style.display = S.canPowerOff ? 'none' : 'block';
     if ($('refGuideBtn')) $('refGuideBtn').disabled = !S.guideAvailable;
-    if ($('vMute')) $('vMute').textContent = S.player.muted ? '🔇 Muet' : '🔊 Son';
+    renderRemoteMute();
     updateTargetUi();
     renderRefreshUi();
     renderMini();
@@ -1934,6 +1992,7 @@ function updateSectionPills() {
     p.classList.toggle('active', active);
     p.setAttribute('aria-selected', active ? 'true' : 'false');
   });
+  updateScreenTitle();
   const inp = $('searchInput');
   if (inp) {
     inp.placeholder = SECTION_PLACEHOLDERS[S.section] || 'Rechercher…';
@@ -1951,13 +2010,13 @@ function renderSourceBar() {
   const master = S.connections.find((c) => c.isMaster) || S.connections[0];
   const children = S.connections.filter((c) => c.id !== master.id);
   const chips = [
-    '<button type="button" class="source-chip' + (S.sourceScope === 'master' ? ' active' : '') + '" data-src-scope="master">★ ' + esc(master.name) + '</button>'
+    '<button type="button" class="source-chip' + (S.sourceScope === 'master' ? ' active' : '') + '" data-src-scope="master">' + esc(master.name) + '</button>'
   ];
   children.forEach((c) => {
     const activeCls = S.sourceScope === c.id ? ' active-child' : '';
     chips.push('<button type="button" class="source-chip' + activeCls + '" data-src-scope="' + esc(c.id) + '">' + esc(c.name) + '</button>');
   });
-  chips.push('<button type="button" class="source-chip' + (S.sourceScope === 'mix' ? ' active-mix' : '') + '" data-src-scope="mix">✦ Mix</button>');
+  chips.push('<button type="button" class="source-chip' + (S.sourceScope === 'mix' ? ' active-mix' : '') + '" data-src-scope="mix">Mix</button>');
   bar.innerHTML = chips.join('');
   bar.classList.add('show');
   bar.querySelectorAll('[data-src-scope]').forEach((b) => {
@@ -2065,7 +2124,7 @@ window._fbPoster = (el) => {
   el.replaceWith(d);
 };
 window._fbLogo = (el) => { el.replaceWith(document.createTextNode(el.dataset.fb || 'TV')); };
-window._hideImg = (el) => { el.style.display = 'none'; };
+window._hideImg = (el) => { el.style.display = 'none'; el.closest('.has-art')?.classList.remove('has-art'); };
 
 function cardHtml(kind, item, opts = {}) {
   const isLib = Boolean(item.local || item.localEpisodes > 0);
@@ -2085,7 +2144,7 @@ function cardHtml(kind, item, opts = {}) {
     '<div class="poster-box">' +
       (item.image ? '<img src="' + esc(item.image) + '" loading="lazy" alt="" data-fb="' + esc(item.title) + '" data-fb-kind="poster" />' : '<div class="poster-fallback">' + esc(item.title) + '</div>') +
       (badge ? '<span class="tag-tl' + badgeCls + '">' + esc(badge) + '</span>' : '') +
-      (item.rating > 0 ? '<span class="tag-tr">★ ' + Number(item.rating).toFixed(1) + '</span>' : '') +
+      (item.rating > 0 ? '<span class="tag-tr">' + Number(item.rating).toFixed(1) + '</span>' : '') +
       (item.sourceName ? '<span class="tag-bl">' + esc(item.sourceName) + '</span>' : '') +
       (item.lang ? '<span class="tag-br">' + esc(item.lang) + '</span>' : '') +
       (pct > 0 ? '<div class="prog-track"><div class="prog-fill" style="width:' + pct + '%"></div></div>' : '') +
@@ -2107,11 +2166,11 @@ function liveRowHtml(ch) {
       (catLine ? '<div class="live-cat">' + catLine + '</div>' : '') + '</div>' +
       '<span class="mode-tag' + modeCls + '" data-auto-mode="1">' + modeLbl + '</span>' +
     '</button>' +
-    '<button type="button" class="more-btn" data-toggle-drawer aria-label="Plus d’options">⋯</button>' +
+    '<button type="button" class="more-btn" data-toggle-drawer aria-label="Plus d’options">' + ic('more') + '</button>' +
     '</div><div class="row-drawer">' +
-      '<button type="button" class="act-mini tv" data-live-samsung="' + ch.id + '"' + srcAttr + '>📺 TV</button>' +
-      '<button type="button" class="act-mini" data-live-pc="' + ch.id + '"' + srcAttr + '>🖥 PC</button>' +
-      (S.hlsAvailable ? '<button type="button" class="act-mini phone" data-live-hls="' + ch.id + '" data-title="' + esc(ch.title) + '"' + srcAttr + '>▶ iPhone</button>' : '') +
+      '<button type="button" class="act-mini tv" data-live-samsung="' + ch.id + '"' + srcAttr + '>' + ic('tv') + 'TV</button>' +
+      '<button type="button" class="act-mini" data-live-pc="' + ch.id + '"' + srcAttr + '>' + ic('pc') + 'PC</button>' +
+      (S.hlsAvailable ? '<button type="button" class="act-mini phone" data-live-hls="' + ch.id + '" data-title="' + esc(ch.title) + '"' + srcAttr + '>' + ic('phone') + 'Ici</button>' : '') +
       '<button type="button" class="act-mini vlc" data-live-vlc="' + ch.id + '"' + srcAttr + '>VLC</button>' +
     '</div></div>';
 }
@@ -2124,13 +2183,13 @@ function libOtherRowHtml(o) {
       '<div class="live-logo">' + (o.image ? '<img src="' + esc(o.image) + '" loading="lazy" alt="" data-fb="LOC" data-fb-kind="logo" />' : 'LOC') + '</div>' +
       '<div class="live-meta"><div class="live-name">' + esc(o.title) + '</div>' +
       '<div class="live-cat"><span class="src-pill biblio">' + srcTag + '</span>' + esc(subTxt || 'Hors-ligne') + '</div></div>' +
-      '<span class="mode-tag" aria-hidden="true">›</span>' +
+      '' + ic('right', 'svg-ico-sm') + '' +
     '</button>' +
-    '<button type="button" class="more-btn" data-toggle-drawer aria-label="Plus d’options">⋯</button>' +
+    '<button type="button" class="more-btn" data-toggle-drawer aria-label="Plus d’options">' + ic('more') + '</button>' +
     '</div><div class="row-drawer">' +
-      '<button type="button" class="act-mini tv" data-lib-samsung="' + o.libraryId + '">📺 TV</button>' +
-      '<button type="button" class="act-mini" data-lib-pc="' + o.libraryId + '">🖥 PC</button>' +
-      (S.hlsAvailable ? '<button type="button" class="act-mini phone" data-lib-hls="' + o.libraryId + '" data-title="' + esc(o.title) + '">▶ iPhone</button>' : '') +
+      '<button type="button" class="act-mini tv" data-lib-samsung="' + o.libraryId + '">' + ic('tv') + 'TV</button>' +
+      '<button type="button" class="act-mini" data-lib-pc="' + o.libraryId + '">' + ic('pc') + 'PC</button>' +
+      (S.hlsAvailable ? '<button type="button" class="act-mini phone" data-lib-hls="' + o.libraryId + '" data-title="' + esc(o.title) + '">' + ic('phone') + 'Ici</button>' : '') +
       '<button type="button" class="act-mini vlc" data-lib-vlc="' + o.libraryId + '">VLC</button>' +
     '</div></div>';
 }
@@ -2143,8 +2202,8 @@ function guideHitHtml(hit) {
   return '<div class="guide-card">' +
     '<div class="guide-head">' +
       (hit.onAir
-        ? '<span class="guide-live-pill">🔴 EN DIRECT</span>'
-        : '<span class="guide-upcoming-pill">⏰ À ' + esc(fmtShortHour(hit.startSecs)) + ' • Zapper</span>') +
+        ? '<span class="guide-live-pill">En direct</span>'
+        : '<span class="guide-upcoming-pill">À ' + esc(fmtShortHour(hit.startSecs)) + '</span>') +
       '<span class="guide-time">' + esc(fmtGuideSlot(hit.startSecs, hit.endSecs)) + '</span>' +
     '</div>' +
     '<div class="guide-title">' + esc(hit.title) + '</div>' +
@@ -2336,7 +2395,7 @@ function renderScopeChips() {
   const totalAll = t ? (t.movies + t.series + t.live + t.library) : null;
   const chips = [];
   if (eff === 'favorites' || eff === 'resume') {
-    chips.push({ key: eff, label: eff === 'favorites' ? '★ Favoris' : '▶ Reprendre', count: null });
+    chips.push({ key: eff, label: eff === 'favorites' ? 'Ma liste' : 'Reprendre', count: null });
   }
   chips.push(
     { key: 'library', label: 'Biblio', count: t ? t.library : null, isLib: Boolean(t && t.library > 0) },
@@ -2369,22 +2428,22 @@ function renderScopeChips() {
 function buildZeroHitRescue(q, eff, totals) {
   const btns = [];
   if (Array.isArray(S.connections) && S.connections.length > 1 && S.sourceScope !== 'mix') {
-    btns.push('<button type="button" class="rescue-btn" data-switch-source="mix">✦ Chercher dans toutes les connexions (Mix) →</button>');
+    btns.push('<button type="button" class="rescue-btn" data-switch-source="mix">Chercher dans toutes les connexions</button>');
   }
   if (eff !== 'series' && totals.series > 0) {
-    btns.push('<button type="button" class="rescue-btn" data-switch-scope="series">📺 Voir les ' + totals.series + ' Série(s) trouvée(s) →</button>');
+    btns.push('<button type="button" class="rescue-btn" data-switch-scope="series">Voir ' + totals.series + ' série(s)</button>');
   }
   if (eff !== 'movie' && totals.movies > 0) {
-    btns.push('<button type="button" class="rescue-btn" data-switch-scope="movie">🎬 Voir les ' + totals.movies + ' Film(s) trouvé(s) →</button>');
+    btns.push('<button type="button" class="rescue-btn" data-switch-scope="movie">Voir ' + totals.movies + ' film(s)</button>');
   }
   if (eff !== 'live' && totals.live > 0) {
-    btns.push('<button type="button" class="rescue-btn" data-switch-scope="live">📡 Voir les ' + totals.live + ' Chaîne(s) trouvée(s) →</button>');
+    btns.push('<button type="button" class="rescue-btn" data-switch-scope="live">Voir ' + totals.live + ' chaîne(s)</button>');
   }
   if (eff !== 'library' && totals.library > 0) {
-    btns.push('<button type="button" class="rescue-btn" data-switch-scope="library">💾 Voir ' + totals.library + ' fichier(s) dans Bibliothèque →</button>');
+    btns.push('<button type="button" class="rescue-btn" data-switch-scope="library">Voir ' + totals.library + ' fichier(s) dans la bibliothèque</button>');
   }
   if (S.guideAvailable && q.length >= 2) {
-    btns.push('<button type="button" class="rescue-btn" data-guide-jump="' + esc(q) + '">📅 Chercher « ' + esc(q) + ' » dans le Guide TV →</button>');
+    btns.push('<button type="button" class="rescue-btn" data-guide-jump="' + esc(q) + '">Chercher « ' + esc(q) + ' » dans le Guide TV</button>');
   }
   return btns.length ? '<div class="rescue-stack">' + btns.join('') + '</div>' : '';
 }
@@ -2411,7 +2470,7 @@ function buildLangFilterHtml(audioVal, subFrVal) {
       '<button type="button" class="lang-chip' + (audioVal === val ? ' active' : '') + '" data-lang-audio="' + val + '">' + lbl + '</button>'
     ).join('') +
     '<span class="lang-sep" aria-hidden="true"></span>' +
-    '<button type="button" class="lang-chip' + (subFrVal ? ' active-sub' : '') + '" data-lang-subfr="1">' + (subFrVal ? '✓ ' : '') + 'ST FR</button>' +
+    '<button type="button" class="lang-chip' + (subFrVal ? ' active-sub' : '') + '" data-lang-subfr="1">' + 'Sous-titres FR</button>' +
   '</div>';
 }
 
@@ -2427,7 +2486,7 @@ function renderCatPickerList(filterText) {
   if (!q) {
     html += '<button type="button" class="cat-opt' + (!S.selectedCat ? ' active' : '') + '" data-pick-cat="">' +
       '<span class="cat-opt-name">Toutes les catégories</span>' +
-      '<span class="cat-opt-cnt">' + (!S.selectedCat ? '✓ ' : '') + (allCount > 0 ? allCount : '') + '</span></button>';
+      '<span class="cat-opt-cnt">' + (!S.selectedCat ? ic('check', 'svg-ico-sm') : '') + (allCount > 0 ? allCount : '') + '</span></button>';
   }
   if (!filtered.length) {
     html += '<div class="empty" style="padding:18px 8px">Aucune catégorie trouvée pour « ' + esc(filterText) + ' ».</div>';
@@ -2436,7 +2495,7 @@ function renderCatPickerList(filterText) {
       const act = S.selectedCat === c.id;
       return '<button type="button" class="cat-opt' + (act ? ' active' : '') + '" data-pick-cat="' + esc(c.id) + '">' +
         '<span class="cat-opt-name">' + esc(c.name) + '</span>' +
-        '<span class="cat-opt-cnt">' + (act ? '✓ ' : '') + (c.count != null ? c.count : '') + '</span></button>';
+        '<span class="cat-opt-cnt">' + (act ? ic('check', 'svg-ico-sm') : '') + (c.count != null ? c.count : '') + '</span></button>';
     }).join('');
   }
   listEl.innerHTML = html;
@@ -2475,14 +2534,14 @@ function renderBrowseResults() {
     filtersEl.innerHTML = '';
     if (!q || q.length < 2) {
       resEl.innerHTML = '<div class="empty">' +
-        '<div style="font-size:32px;margin-bottom:8px">📅</div>' +
+        '<div class="empty-ico">' + ic('calendar') + '</div>' +
         '<strong style="color:var(--text);font-size:15px">Recherche dans le Guide TV</strong><br/>' +
-        'Tapez un programme, un match, une chaîne (TF1, M6, Arte…) ou touchez <strong>Ce soir</strong>.' +
+        'Tape un programme, un match ou une chaîne (TF1, M6, Arte…), ou touche <strong>Ce soir</strong>.' +
         '<div class="guide-chips">' +
-          '<button type="button" class="guide-chip prime" data-guide-jump="ce soir">✨ Ce soir</button>' +
+          '<button type="button" class="guide-chip prime" data-guide-jump="ce soir">Ce soir</button>' +
           ['TF1', 'M6', 'Arte', 'Football', 'Film', 'Journal'].map((ex) => '<button type="button" class="guide-chip" data-guide-jump="' + esc(ex) + '">' + esc(ex) + '</button>').join('') +
         '</div>' +
-        '<button type="button" class="btn-sec" style="max-width:240px;margin:6px auto 0" data-guide-refresh="1">↻ Actualiser le guide TV</button>' +
+        '<button type="button" class="btn-sec" style="max-width:240px;margin:6px auto 0" data-guide-refresh="1">' + ic('refresh') + 'Actualiser le guide TV</button>' +
       '</div>';
       bindBrowseHandlers(resEl);
       return;
@@ -2499,7 +2558,7 @@ function renderBrowseResults() {
     const g = S.guideRes;
     if (!g || !g.hits.length) {
       const meta = g && g.guideProgrammes > 0 ? '<br/><span style="font-size:12px">' + g.guideProgrammes + ' programmes indexés</span>' : '';
-      resEl.innerHTML = '<div class="empty">Aucun programme trouvé pour « ' + esc(q) + ' ».' + meta + '<br/><br/><button type="button" class="btn-sec" style="max-width:240px;margin:0 auto" data-guide-refresh="1">↻ Actualiser le guide TV</button></div>';
+      resEl.innerHTML = '<div class="empty">Aucun programme trouvé pour « ' + esc(q) + ' ».' + meta + '<br/><br/><button type="button" class="btn-sec" style="max-width:240px;margin:0 auto" data-guide-refresh="1">' + ic('refresh') + 'Actualiser le guide TV</button></div>';
       bindBrowseHandlers(resEl);
       return;
     }
@@ -2535,22 +2594,22 @@ function renderBrowseResults() {
     // Client-side scoped search for Favoris
     if (eff === 'favorites') {
       const fav = S.favorites;
-      if (!fav) { resEl.innerHTML = '<div class="empty">Recherche dans vos favoris…</div>'; return; }
+      if (!fav) { resEl.innerHTML = '<div class="empty">Recherche dans ta liste…</div>'; return; }
       const mHits = fav.movies.filter((m) => matchesQuery(m.title, q));
       const sHits = fav.series.filter((s) => matchesQuery(s.title, q));
       const lHits = fav.live.filter((c) => matchesQuery(c.title, q));
       const totalFav = mHits.length + sHits.length + lHits.length;
       if (!totalFav) {
         const totals = S.searchRes?.totals || { movies: 0, series: 0, live: 0, library: 0 };
-        resEl.innerHTML = '<div class="empty">Aucun favori ne correspond à « ' + esc(q) + ' ».' +
+        resEl.innerHTML = '<div class="empty">Rien dans ta liste ne correspond à « ' + esc(q) + ' ».' +
           buildZeroHitRescue(q, 'favorites', totals) + '</div>';
         bindBrowseHandlers(resEl);
         return;
       }
       let html = '';
-      if (sHits.length) html += '<div class="sub-lbl">Séries favorites (' + sHits.length + ')</div><div class="poster-grid">' + sHits.map((s) => cardHtml('series', s)).join('') + '</div>';
-      if (mHits.length) html += '<div class="sub-lbl">Films favoris (' + mHits.length + ')</div><div class="poster-grid">' + mHits.map((m) => cardHtml('movie', m)).join('') + '</div>';
-      if (lHits.length) html += '<div class="sub-lbl">Chaînes favorites (' + lHits.length + ')</div><div class="live-list">' + lHits.map(liveRowHtml).join('') + '</div>';
+      if (sHits.length) html += '<div class="sub-lbl">Séries (' + sHits.length + ')</div><div class="poster-grid">' + sHits.map((s) => cardHtml('series', s)).join('') + '</div>';
+      if (mHits.length) html += '<div class="sub-lbl">Films (' + mHits.length + ')</div><div class="poster-grid">' + mHits.map((m) => cardHtml('movie', m)).join('') + '</div>';
+      if (lHits.length) html += '<div class="sub-lbl">Chaînes (' + lHits.length + ')</div><div class="live-list">' + lHits.map(liveRowHtml).join('') + '</div>';
       resEl.innerHTML = html;
       bindBrowseHandlers(resEl);
       return;
@@ -2709,7 +2768,7 @@ function renderBrowseResults() {
     if (!lib) { filtersEl.innerHTML = ''; resEl.innerHTML = '<div class="empty">Chargement…</div>'; return; }
     if (!lib.movies.length && !lib.series.length && !lib.others.length) {
       filtersEl.innerHTML = '';
-      resEl.innerHTML = '<div class="empty">Aucun fichier téléchargé dans la Bibliothèque.<br/><br/>Parcourez <strong>Films</strong>, <strong>Séries</strong> ou <strong>Direct</strong> ci-dessus.</div>';
+      resEl.innerHTML = '<div class="empty">Aucun fichier téléchargé dans la Bibliothèque.<br/><br/>Parcours <strong>Films</strong>, <strong>Séries</strong> ou <strong>Direct</strong> ci-dessus.</div>';
       return;
     }
     const hasNas = lib.movies.some((m) => m.source === 'extra') || lib.others.some((o) => o.source === 'extra');
@@ -2772,7 +2831,7 @@ function renderBrowseResults() {
     filtersEl.innerHTML = '';
     const res = S.resume;
     if (!res) { resEl.innerHTML = '<div class="empty">Chargement…</div>'; return; }
-    if (!res.items.length) { resEl.innerHTML = '<div class="empty">Rien à reprendre pour le moment.<br/><br/>Explorez <strong>Films</strong> ou <strong>Séries</strong> ci-dessus.</div>'; return; }
+    if (!res.items.length) { resEl.innerHTML = '<div class="empty">Rien à reprendre pour le moment.<br/><br/>Explore <strong>Films</strong> ou <strong>Séries</strong> ci-dessus.</div>'; return; }
     const live = res.items.filter((i) => i.kind === 'live');
     const vod = res.items.filter((i) => i.kind !== 'live');
     let html = '';
@@ -2795,11 +2854,11 @@ function renderBrowseResults() {
     const fav = S.favorites;
     if (!fav) { resEl.innerHTML = '<div class="empty">Chargement…</div>'; return; }
     if (!fav.movies.length && !fav.series.length && !fav.live.length) {
-      resEl.innerHTML = '<div class="empty">Aucun favori enregistré.<br/><br/>Ouvrez un film ou une série et touchez <strong>☆ Favori</strong>.</div>';
+      resEl.innerHTML = '<div class="empty">Ta liste est vide.<br/><br/>Ouvre un film ou une série et touche <strong>Ma liste</strong>.</div>';
       return;
     }
     let html = '';
-    if (fav.live.length) html += '<div class="sub-lbl">Chaînes favorites</div><div class="live-list">' + fav.live.map(liveRowHtml).join('') + '</div>';
+    if (fav.live.length) html += '<div class="sub-lbl">Chaînes</div><div class="live-list">' + fav.live.map(liveRowHtml).join('') + '</div>';
     if (fav.movies.length || fav.series.length) {
       html += '<div class="sub-lbl">Films & Séries</div><div class="poster-grid">' +
         fav.movies.map((m) => cardHtml('movie', m)).join('') +
@@ -2820,9 +2879,9 @@ function renderBrowseResults() {
     '<div class="cat-btn-wrap">' +
       '<button type="button" class="cat-picker-btn' + (S.selectedCat ? ' has-filter' : '') + '" id="openCatPicker" aria-label="Choisir une catégorie">' +
         '<span class="cat-picker-lbl">' + esc(catBtnLbl) + '</span>' +
-        '<span style="opacity:0.7;font-size:12px">▾</span>' +
+        ic('chevron', 'svg-ico-sm') +
       '</button>' +
-      (S.selectedCat ? '<button type="button" class="cat-clear-btn" id="clearCatBtn" aria-label="Réinitialiser la catégorie">✕</button>' : '') +
+      (S.selectedCat ? '<button type="button" class="cat-clear-btn" id="clearCatBtn" aria-label="Réinitialiser la catégorie">' + ic('close', 'svg-ico-sm') + '</button>' : '') +
     '</div>' +
     (sortOpts.length ? '<select class="sort-select" id="sortSelect" aria-label="Trier">' + sortOpts.map(([v, lbl]) => '<option value="' + v + '" ' + (curSort === v ? 'selected' : '') + '>' + esc(lbl) + '</option>').join('') + '</select>' : '') +
     '</div>';
@@ -2853,7 +2912,7 @@ function renderBrowseResults() {
 
   if (!b.items.length) {
     const emptyHint = S.counts && S.counts.movies === 0 && S.counts.series === 0 && S.counts.live === 0
-      ? 'Catalogue vide. Touchez <strong>↻</strong> en haut à droite pour charger vos films et séries.'
+      ? 'Catalogue vide. Touche le bouton <strong>Plus d’options</strong> en haut à droite, puis <strong>Mettre à jour le catalogue</strong>.'
       : 'Aucun contenu avec ces filtres.';
     resEl.innerHTML = '<div class="empty">' + emptyHint + '</div>';
     return;
@@ -3011,14 +3070,14 @@ async function watchInSafari(payload, opts = {}) {
   const mySeq = ++hlsReqSeq;
   const keepOpen = opts.keepOpen === true;
   if (!keepOpen) closeSheets(false, true);
-  $('hlsTitle').textContent = opts.titleHint || 'Lecture sur cet iPhone';
+  $('hlsTitle').textContent = opts.titleHint || 'Lecture sur ce téléphone';
   $('hlsSeekWrap').style.display = 'none';
   $('hlsAudioWrap').style.display = 'none';
   $('hlsRetryBtn').style.display = 'none';
   $('hlsPlayOverlay').classList.remove('show');
   const nextEp = opts.nextEp || null;
   $('hlsNextEpBtn').style.display = nextEp ? 'flex' : 'none';
-  if (nextEp) $('hlsNextEpBtn').textContent = '⏭ Suivant : ' + nextEp.label;
+  if (nextEp) setIc($('hlsNextEpBtn'), 'next', 'Suivant : ' + nextEp.label);
 
   const v = $('hlsVideo');
   try { v.pause(); } catch {}
@@ -3031,7 +3090,7 @@ async function watchInSafari(payload, opts = {}) {
     $('hlsBadge').className = 'badge';
     $('hlsStatus').style.display = 'block';
     $('hlsStatus').className = 'hls-note';
-    $('hlsStatus').textContent = 'Ce navigateur ne lit pas la vidéo intégrée (Safari iPhone/iPad/Mac requis). Touchez « Ouvrir dans VLC » ci-dessous.';
+    $('hlsStatus').textContent = 'Ce navigateur ne lit pas la vidéo intégrée (Safari iPhone/iPad/Mac requis). Touche « Ouvrir dans VLC » ci-dessous.';
     openSheet('hlsSheet');
     return;
   }
@@ -3074,7 +3133,7 @@ async function watchInSafari(payload, opts = {}) {
       local: Boolean(r.local)
     };
     hlsLastProgressSentAt = 0;
-    $('hlsTitle').textContent = r.title || 'Lecture sur cet iPhone';
+    $('hlsTitle').textContent = r.title || 'Lecture sur ce téléphone';
     $('hlsBadge').textContent = r.local
       ? 'Fichier local • Sans couper la TV'
       : (r.live ? 'Direct via le PC' : 'Streaming via le PC');
@@ -3084,6 +3143,7 @@ async function watchInSafari(payload, opts = {}) {
       $('hlsSeekWrap').style.display = 'block';
       $('hlsSeekBar').max = String(Math.floor(r.durationSecs));
       $('hlsSeekBar').value = String(r.startSecs || 0);
+      paintRange($('hlsSeekBar'));
       $('hlsTimeSummary').textContent = fmtTime(r.startSecs || 0) + ' / ' + fmtTime(r.durationSecs);
     }
 
@@ -3117,7 +3177,7 @@ async function watchInSafari(payload, opts = {}) {
     $('hlsBadge').textContent = 'Indisponible';
     $('hlsStatus').style.display = 'block';
     $('hlsStatus').className = 'hls-note err';
-    $('hlsStatus').textContent = e.message || 'Impossible de préparer la lecture sur cet iPhone.';
+    $('hlsStatus').textContent = e.message || 'Impossible de préparer la lecture sur ce téléphone.';
     $('hlsRetryBtn').style.display = 'flex';
   }
 }
@@ -3139,7 +3199,7 @@ async function watchInVlc(payload, opts = {}) {
     lastVlcStreamUrl = isHttp(r.streamUrl) ? r.streamUrl : '';
     S.vlcNext = opts.nextEp || null;
     $('vlcNextEpBtn').style.display = S.vlcNext ? 'flex' : 'none';
-    if (S.vlcNext) $('vlcNextEpBtn').textContent = '⏭ Suivant dans VLC : ' + S.vlcNext.label;
+    if (S.vlcNext) setIc($('vlcNextEpBtn'), 'next', 'Suivant dans VLC : ' + S.vlcNext.label);
     $('vlcTitle').textContent = r.title || 'Ouvrir dans VLC';
     const badge = $('vlcBadge');
     badge.textContent = r.local ? 'Fichier local • Sans couper la TV' : 'Streaming via le PC';
@@ -3177,21 +3237,21 @@ function buildPrimaryFooterPlayBtn(prefix, resumeSecs, labelOverride) {
   const playTxt = labelOverride || (resumeSecs ? 'Reprendre (' + fmtTime(resumeSecs) + ')' : 'Lire');
   if (S.target === 'phone') {
     if (S.hlsAvailable) {
-      return '<button type="button" class="btn-hls" id="' + prefix + 'Primary" style="margin-bottom:8px">▶ ' + playTxt + ' sur cet iPhone</button>';
+      return '<button type="button" class="btn-hls" id="' + prefix + 'Primary" style="margin-bottom:10px">' + ic('play') + playTxt + ' sur ce téléphone</button>';
     }
-    return '<button type="button" class="btn-vlc" id="' + prefix + 'Primary" style="margin-bottom:8px">▶ ' + playTxt + ' dans VLC</button>';
+    return '<button type="button" class="btn-vlc" id="' + prefix + 'Primary" style="margin-bottom:10px">' + ic('play') + playTxt + ' dans VLC</button>';
   }
   if (S.target === 'samsung') {
-    return '<button type="button" class="btn-primary" id="' + prefix + 'Primary">📺 ' + playTxt + ' sur la TV Samsung</button>';
+    return '<button type="button" class="btn-primary" id="' + prefix + 'Primary">' + ic('play') + playTxt + ' sur la TV</button>';
   }
-  return '<button type="button" class="btn-primary" id="' + prefix + 'Primary">🖥 ' + playTxt + ' sur le PC</button>';
+  return '<button type="button" class="btn-primary" id="' + prefix + 'Primary">' + ic('play') + playTxt + ' sur le PC</button>';
 }
 
 function buildAltScreenButtons(prefix) {
   const btns = [];
-  if (S.target !== 'samsung') btns.push('<button type="button" class="btn-sec" id="' + prefix + 'Samsung">📺 Sur la TV</button>');
-  if (S.target !== 'pc') btns.push('<button type="button" class="btn-sec" id="' + prefix + 'Pc">🖥 Sur le PC</button>');
-  if (S.target !== 'phone' && S.hlsAvailable) btns.push('<button type="button" class="btn-hls" id="' + prefix + 'Hls">▶ Sur iPhone</button>');
+  if (S.target !== 'samsung') btns.push('<button type="button" class="btn-sec" id="' + prefix + 'Samsung">' + ic('tv') + 'Sur la TV</button>');
+  if (S.target !== 'pc') btns.push('<button type="button" class="btn-sec" id="' + prefix + 'Pc">' + ic('pc') + 'Sur le PC</button>');
+  if (S.target !== 'phone' && S.hlsAvailable) btns.push('<button type="button" class="btn-hls" id="' + prefix + 'Hls">' + ic('phone') + 'Ce téléphone</button>');
   btns.push('<button type="button" class="btn-vlc" id="' + prefix + 'Vlc">Ouvrir dans VLC</button>');
   let html = '<div class="row-btns">' + btns.slice(0, 2).join('') + '</div>';
   if (btns.length === 3) html += '<div style="margin-bottom:8px">' + btns[2] + '</div>';
@@ -3200,9 +3260,7 @@ function buildAltScreenButtons(prefix) {
 }
 
 function fromStartLabel() {
-  if (S.target === 'phone') return '↺ Depuis le début (iPhone)';
-  if (S.target === 'samsung') return '↺ Depuis le début (TV Samsung)';
-  return '↺ Depuis le début (PC)';
+  return ic('restart') + 'Depuis le début';
 }
 
 function playFromStart(payload, titleHint, btn) {
@@ -3215,11 +3273,11 @@ function playFromStart(payload, titleHint, btn) {
 
 function openResumeEpisodeSheet(item) {
   const payload = { type: 'episode', id: item.id, seriesId: item.seriesId || undefined, ...(item.sourceId ? { sourceId: item.sourceId } : {}) };
-  let html = '<div class="detail-head">';
+  let html = '<div class="detail-head' + (item.image ? ' has-art' : '') + '">';
   if (item.image) html += '<img class="detail-poster" src="' + esc(item.image) + '" data-fb-kind="hide" alt="" />';
   html += '<div class="detail-meta"><h3>' + esc(item.title) + '</h3>' +
     '<div class="sub">' + (item.nextUp ? 'Épisode suivant prêt' : ('Reprise à ' + fmtTime(item.positionSecs))) + '</div>' +
-    (item.nextUp ? '<span class="badge">✨ À suivre</span>' : (item.local ? '<span class="badge badge-ok">Local • Hors-ligne</span>' : '')) +
+    (item.nextUp ? '<span class="badge">À suivre</span>' : (item.local ? '<span class="badge badge-ok">Hors ligne</span>' : '')) +
     '</div></div>';
   html += buildAltScreenButtons('re');
   if (item.positionSecs > 0) {
@@ -3292,17 +3350,17 @@ function openLibrarySeries(idx) {
   html += '<div class="detail-meta"><h3>' + esc(s.title) + '</h3><div class="sub">' + s.episodes.length + ' épisode(s) • ' + esc(fmtSize(s.totalSizeBytes)) + '</div><span class="badge badge-ok">Hors-ligne</span></div></div>';
   html += '<div class="ep-list">' + s.episodes.map((ep, i) => {
     const shortTitle = stripSeriesPrefix(ep.title, s.title);
-    const tag = ep.resumeSecs ? '<span class="mode-tag">' + fmtTime(ep.resumeSecs) + '</span>' : ep.watched ? '<span class="mode-tag ok">✓ Vu</span>' : '';
+    const tag = ep.resumeSecs ? '<span class="mode-tag">' + fmtTime(ep.resumeSecs) + '</span>' : ep.watched ? '<span class="mode-tag ok">Vu</span>' : '';
     return '<div class="row-wrap in-sheet"><div class="row-head">' +
       '<button type="button" class="ep-row" data-lib-ep-idx="' + i + '">' +
         '<span class="ep-title">' + esc(shortTitle) + '</span>' +
         '<span class="ep-meta-tags">' + tag + '<span class="mode-tag' + modeCls + '" data-auto-mode="1">' + modeLbl + '</span></span>' +
       '</button>' +
-      '<button type="button" class="more-btn" data-toggle-drawer aria-label="Plus d’options">⋯</button>' +
+      '<button type="button" class="more-btn" data-toggle-drawer aria-label="Plus d’options">' + ic('more') + '</button>' +
       '</div><div class="row-drawer">' +
-        '<button type="button" class="act-mini tv" data-lib-ep-samsung="' + i + '">📺 TV</button>' +
-        '<button type="button" class="act-mini" data-lib-ep-pc="' + i + '">🖥 PC</button>' +
-        (S.hlsAvailable ? '<button type="button" class="act-mini phone" data-lib-ep-hls="' + i + '">▶ iPhone</button>' : '') +
+        '<button type="button" class="act-mini tv" data-lib-ep-samsung="' + i + '">' + ic('tv') + 'TV</button>' +
+        '<button type="button" class="act-mini" data-lib-ep-pc="' + i + '">' + ic('pc') + 'PC</button>' +
+        (S.hlsAvailable ? '<button type="button" class="act-mini phone" data-lib-ep-hls="' + i + '">' + ic('phone') + 'Ici</button>' : '') +
         '<button type="button" class="act-mini vlc" data-lib-ep-vlc="' + i + '">VLC</button>' +
       '</div></div>';
   }).join('') + '</div>';
@@ -3370,16 +3428,16 @@ async function openMovieDetail(id, sourceId) {
     const effSrc = m.sourceId || sourceId || undefined;
     const payload = { type: 'movie', id, ...(effSrc ? { sourceId: effSrc } : {}) };
     const scoreTxt = m.tmdbRating
-      ? '★ ' + m.tmdbRating + ' TMDB' + (m.tmdbVoteCount ? ' (' + m.tmdbVoteCount + ')' : '')
-      : m.rating ? '★ ' + m.rating : null;
-    let html = '<div class="detail-head">';
+      ? m.tmdbRating + ' TMDB' + (m.tmdbVoteCount ? ' (' + m.tmdbVoteCount + ')' : '')
+      : m.rating ? String(m.rating) : null;
+    let html = '<div class="detail-head' + (m.image ? ' has-art' : '') + '">';
     if (m.image) html += '<img class="detail-poster" src="' + esc(m.image) + '" data-fb-kind="hide" alt="" />';
     html += '<div class="detail-meta"><h3>' + esc(m.title) + '</h3><div class="sub">' + [m.year, fmtDur(m.durationSecs), m.genre].filter(Boolean).map(esc).join(' • ') + '</div>';
     html += '<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">';
-    html += m.local ? '<span class="badge badge-ok">Téléchargé • Hors-ligne</span>' : '<span class="badge">Catalogue IPTV</span>';
-    if (m.sourceName) html += '<span class="badge" style="color:#fde68a;border-color:rgba(245,158,11,0.45);background:rgba(245,158,11,0.16)">' + esc(m.sourceName) + '</span>';
-    if (scoreTxt) html += '<span class="badge" style="color:#fcd34d;border-color:rgba(252,211,77,0.35);background:rgba(252,211,77,0.12)">' + esc(scoreTxt) + '</span>';
-    if (m.imdbId) html += '<a class="imdb-link" href="https://www.imdb.com/title/' + encodeURIComponent(m.imdbId) + '/" target="_blank" rel="noopener noreferrer">IMDb ↗</a>';
+    html += m.local ? '<span class="badge badge-ok">Téléchargé</span>' : '<span class="badge">Catalogue IPTV</span>';
+    if (m.sourceName) html += '<span class="badge butter">' + esc(m.sourceName) + '</span>';
+    if (scoreTxt) html += '<span class="badge butter">' + esc(scoreTxt) + '</span>';
+    if (m.imdbId) html += '<a class="imdb-link" href="https://www.imdb.com/title/' + encodeURIComponent(m.imdbId) + '/" target="_blank" rel="noopener noreferrer">IMDb</a>';
     html += '</div></div></div>';
 
     if (m.plot) html += '<p class="meta-line" style="margin:0 0 10px">' + esc(m.plot) + '</p>';
@@ -3389,10 +3447,10 @@ async function openMovieDetail(id, sourceId) {
     if (m.cast) html += '<p class="meta-line"><strong>Casting :</strong> ' + esc(m.cast) + '</p>';
 
     const dlDisabled = m.local || m.queued;
-    const dlLabel = m.local ? '✓ Téléchargé' : m.queued ? '✓ En file' : '⬇ Télécharger (PC)';
+    const dlLabel = m.local ? ic('check') + 'Téléchargé' : m.queued ? ic('check') + 'En file' : ic('download') + 'Télécharger';
     const footHtml = buildPrimaryFooterPlayBtn('m', m.resumeSecs) +
       '<div class="row-btns" style="margin-bottom:0">' +
-        '<button type="button" class="btn-sec" id="mFav"' + (m.local ? ' style="grid-column:1/-1"' : '') + '>' + (m.favorite ? '★ Favori' : '☆ Favori') + '</button>' +
+        '<button type="button" class="btn-sec" id="mFav"' + (m.local ? ' style="grid-column:1/-1"' : '') + '>' + ic(m.favorite ? 'starOn' : 'star') + '<span>Ma liste</span></button>' +
         (m.local ? '' : '<button type="button" class="btn-sec" id="mDl"' + (dlDisabled ? ' disabled' : '') + '>' + dlLabel + '</button>') +
       '</div>';
 
@@ -3407,15 +3465,15 @@ async function openMovieDetail(id, sourceId) {
       try {
         const r = await post('/api/favorite', { kind: 'movie', id, favorite: !m.favorite, ...(effSrc ? { sourceId: effSrc } : {}) });
         m.favorite = r.favorite;
-        $('mFav').textContent = m.favorite ? '★ Favori' : '☆ Favori';
-        toast(m.favorite ? 'Ajouté aux favoris' : 'Retiré des favoris');
+        setIc($('mFav'), m.favorite ? 'starOn' : 'star', 'Ma liste');
+        toast(m.favorite ? 'Ajouté à ta liste' : 'Retiré de ta liste');
         if (S.section === 'favorites') void loadSection(true);
       } catch (e) { toast(e.message); }
     });
     if ($('mDl')) $('mDl').onclick = () => void withBusy($('mDl'), async () => {
       try {
         await post('/api/download', { kind: 'movie', id, ...(effSrc ? { sourceId: effSrc } : {}) });
-        $('mDl').textContent = '✓ En file';
+        setIc($('mDl'), 'check', 'En file');
         $('mDl').dataset.done = '1';
         toast('Téléchargement ajouté à la file');
       } catch (e) { toast(e.message); }
@@ -3474,19 +3532,19 @@ async function openSeriesDetail(id, sourceId) {
       dlSeasonArmed = false;
       clearTimeout(dlSeasonTimer);
 
-      let html = '<div class="detail-head">';
+      let html = '<div class="detail-head' + (s.image ? ' has-art' : '') + '">';
       if (s.image) html += '<img class="detail-poster" src="' + esc(s.image) + '" data-fb-kind="hide" alt="" />';
-      html += '<div class="detail-meta"><h3>' + esc(s.title) + '</h3><div class="sub">' + [s.year, s.genre, s.rating ? '★ ' + s.rating : null].filter(Boolean).map(esc).join(' • ') + '</div>';
+      html += '<div class="detail-meta"><h3>' + esc(s.title) + '</h3><div class="sub">' + [s.year, s.genre, s.rating ? s.rating + ' / 10' : null].filter(Boolean).map(esc).join(' • ') + '</div>';
       html += '<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">';
-      html += '<button type="button" class="btn-sec" id="sFav" style="padding:8px 12px;font-size:13px">' + (s.favorite ? '★ Favori' : '☆ Favori') + '</button>';
-      if (s.sourceName) html += '<span class="badge" style="color:#fde68a;border-color:rgba(245,158,11,0.45);background:rgba(245,158,11,0.16)">' + esc(s.sourceName) + '</span>';
+      html += '<button type="button" class="btn-sec" id="sFav" style="padding:8px 12px;font-size:13px">' + ic(s.favorite ? 'starOn' : 'star') + '<span>Ma liste</span></button>';
+      if (s.sourceName) html += '<span class="badge butter">' + esc(s.sourceName) + '</span>';
       html += '</div></div></div>';
 
       if (s.plot) {
         const longPlot = s.plot.length > 120;
         html += '<p class="meta-line' + (longPlot && !plotExpanded ? ' plot-clamp' : '') + '" style="margin:0 0 4px">' + esc(s.plot) + '</p>';
         if (longPlot) {
-          html += '<button type="button" class="plot-toggle" id="sPlotToggle">' + (plotExpanded ? 'Réduire ▲' : 'Lire la suite ▼') + '</button>';
+          html += '<button type="button" class="plot-toggle" id="sPlotToggle">' + (plotExpanded ? 'Réduire' : 'Lire la suite') + '</button>';
         }
       }
 
@@ -3494,7 +3552,7 @@ async function openSeriesDetail(id, sourceId) {
         if (s.seasons.length <= 12) {
           html += '<div class="season-pills" id="seasonPills">' + s.seasons.map((sn) => {
             const allWatched = sn.episodes.length > 0 && sn.episodes.every((e) => e.watched);
-            return '<button type="button" class="season-pill' + (sn.seasonNumber === selSeason ? ' active' : '') + '" data-season-num="' + sn.seasonNumber + '">S' + sn.seasonNumber + (allWatched ? ' ✓' : '') + '</button>';
+            return '<button type="button" class="season-pill' + (sn.seasonNumber === selSeason ? ' active' : '') + '" data-season-num="' + sn.seasonNumber + '">S' + sn.seasonNumber + (allWatched ? ic('check', 'svg-ico-sm') : '') + '</button>';
           }).join('') + '</div>';
         } else {
           html += '<select class="cat-select" id="seasonSel" aria-label="Saison" style="margin-bottom:8px">' + s.seasons.map((sn) => '<option value="' + sn.seasonNumber + '" ' + (sn.seasonNumber === selSeason ? 'selected' : '') + '>Saison ' + sn.seasonNumber + ' (' + sn.episodes.length + ' ép.)</option>').join('') + '</select>';
@@ -3507,7 +3565,7 @@ async function openSeriesDetail(id, sourceId) {
       if (season) {
         const remaining = season.episodes.filter((ep) => !ep.local && !queuedEps.has(ep.id)).length;
         html += '<button type="button" class="btn-sec" id="dlSeasonBtn" style="width:100%;margin-bottom:10px"' + (remaining === 0 ? ' disabled' : '') + '>' +
-          (remaining === 0 ? '✓ Saison ' + season.seasonNumber + ' téléchargée ou en file' : '⬇ Télécharger la saison ' + season.seasonNumber + ' (' + remaining + ' ép.)') +
+          (remaining === 0 ? ic('check') + 'Saison ' + season.seasonNumber + ' téléchargée ou en file' : ic('download') + 'Télécharger la saison ' + season.seasonNumber + ' (' + remaining + ' ép.)') +
           '</button>';
         html += '<div class="ep-list">' + season.episodes.map((ep, i) => {
           const isDone = ep.local || queuedEps.has(ep.id);
@@ -3516,7 +3574,7 @@ async function openSeriesDetail(id, sourceId) {
           const statusTag = ep.resumeSecs
             ? '<span class="mode-tag">' + fmtTime(ep.resumeSecs) + '</span>'
             : ep.watched
-              ? '<span class="mode-tag ok">✓</span>'
+              ? '<span class="mode-tag ok">Vu</span>'
               : ep.local
                 ? '<span class="mode-tag ok">Local</span>'
                 : '';
@@ -3525,12 +3583,12 @@ async function openSeriesDetail(id, sourceId) {
               '<span class="ep-title"><strong>' + epCode + '</strong> — ' + esc(shortTitle) + '</span>' +
               '<span class="ep-meta-tags">' + statusTag + '<span class="mode-tag' + modeCls + '" data-auto-mode="1">' + modeLbl + '</span></span>' +
             '</button>' +
-            '<button type="button" class="dl-inline-btn' + (isDone ? ' done' : '') + '" data-ep-dl="' + ep.id + '" aria-label="Télécharger sur PC"' + (isDone ? ' disabled' : '') + '>' + (ep.local ? '✓' : queuedEps.has(ep.id) ? '⏳' : '⬇') + '</button>' +
-            '<button type="button" class="more-btn" data-toggle-drawer aria-label="Plus d’options">⋯</button>' +
+            '<button type="button" class="dl-inline-btn' + (isDone ? ' done' : '') + '" data-ep-dl="' + ep.id + '" aria-label="Télécharger sur PC"' + (isDone ? ' disabled' : '') + '>' + ic(ep.local ? 'check' : queuedEps.has(ep.id) ? 'clock' : 'download') + '</button>' +
+            '<button type="button" class="more-btn" data-toggle-drawer aria-label="Plus d’options">' + ic('more') + '</button>' +
             '</div><div class="row-drawer">' +
-              '<button type="button" class="act-mini tv" data-ep-samsung="' + i + '">📺 TV</button>' +
-              '<button type="button" class="act-mini" data-ep-pc="' + i + '">🖥 PC</button>' +
-              (S.hlsAvailable ? '<button type="button" class="act-mini phone" data-ep-hls="' + i + '">▶ iPhone</button>' : '') +
+              '<button type="button" class="act-mini tv" data-ep-samsung="' + i + '">' + ic('tv') + 'TV</button>' +
+              '<button type="button" class="act-mini" data-ep-pc="' + i + '">' + ic('pc') + 'PC</button>' +
+              (S.hlsAvailable ? '<button type="button" class="act-mini phone" data-ep-hls="' + i + '">' + ic('phone') + 'Ici</button>' : '') +
               '<button type="button" class="act-mini vlc" data-ep-vlc="' + i + '">VLC</button>' +
             '</div></div>';
         }).join('') + '</div>';
@@ -3580,8 +3638,8 @@ async function openSeriesDetail(id, sourceId) {
         try {
           const r = await post('/api/favorite', { kind: 'series', id, favorite: !s.favorite, ...srcPart });
           s.favorite = r.favorite;
-          $('sFav').textContent = s.favorite ? '★ Favori' : '☆ Favori';
-          toast(s.favorite ? 'Ajouté aux favoris' : 'Retiré des favoris');
+          setIc($('sFav'), s.favorite ? 'starOn' : 'star', 'Ma liste');
+          toast(s.favorite ? 'Ajouté à ta liste' : 'Retiré de ta liste');
           if (S.section === 'favorites') void loadSection(true);
         } catch (e) { toast(e.message); }
       });
@@ -3603,7 +3661,7 @@ async function openSeriesDetail(id, sourceId) {
               dlSeasonArmed = false;
               if ($('dlSeasonBtn')) {
                 $('dlSeasonBtn').classList.remove('armed');
-                $('dlSeasonBtn').textContent = '⬇ Télécharger la saison ' + season.seasonNumber + ' (' + rem + ' ép.)';
+                setIc($('dlSeasonBtn'), 'download', 'Télécharger la saison ' + season.seasonNumber + ' (' + rem + ' ép.)');
               }
             }, 3500);
             return;
@@ -3660,16 +3718,15 @@ async function openSeriesDetail(id, sourceId) {
               await post('/api/download', { kind: 'series', id: epId, seriesId: id, ...srcPart });
               queuedEps.add(epId);
               b.classList.add('done');
-              b.textContent = '⏳';
+              b.innerHTML = ic('clock');
               toast('Épisode ajouté à la file');
               const rem = season.episodes.filter((ep) => !ep.local && !queuedEps.has(ep.id)).length;
               const sb = $('dlSeasonBtn');
               if (sb) {
                 sb.disabled = rem === 0;
                 sb.classList.remove('armed');
-                sb.textContent = rem === 0
-                  ? '✓ Saison ' + season.seasonNumber + ' téléchargée ou en file'
-                  : '⬇ Télécharger la saison ' + season.seasonNumber + ' (' + rem + ' ép.)';
+                if (rem === 0) setIc(sb, 'check', 'Saison ' + season.seasonNumber + ' téléchargée ou en file');
+                else setIc(sb, 'download', 'Télécharger la saison ' + season.seasonNumber + ' (' + rem + ' ép.)');
               }
             } catch (e) { toast(e.message); b.disabled = false; }
           };
@@ -3715,18 +3772,9 @@ function bindRepeat(btn, action) {
   btn.onlostpointercapture = stop;
 }
 $('tabRemote').querySelectorAll('[data-nav]').forEach((b) => bindRepeat(b, b.dataset.nav));
-$('remoteTargetBtn').onclick = () => {
-  S.remoteTarget = getRemoteNavScreen() === 'samsung' ? 'pc' : 'samsung';
-  updateTargetUi();
-  toast(S.remoteTarget === 'samsung' ? 'Télécommande : TV Samsung' : 'Télécommande : PC');
-};
-$('toggleTvKbd').onclick = () => {
-  const form = $('tvSearchForm');
-  const open = form.classList.toggle('open');
-  $('toggleTvKbd').classList.toggle('active', open);
-  if (open) $('tvQ').focus();
-  else $('tvQ').blur();
-};
+document.querySelectorAll('[data-remote-target]').forEach((b) => {
+  b.onclick = () => { S.remoteTarget = b.dataset.remoteTarget; updateTargetUi(); };
+});
 $('tvSearchForm').onsubmit = async (e) => {
   e.preventDefault();
   const q = $('tvQ').value.trim();
@@ -3736,8 +3784,6 @@ $('tvSearchForm').onsubmit = async (e) => {
     await post('/api/tv-search', { query: q, target: tgt });
     $('tvQ').value = '';
     $('tvQ').blur();
-    $('tvSearchForm').classList.remove('open');
-    $('toggleTvKbd').classList.remove('active');
     toast(tgt === 'samsung' ? 'Recherche envoyée à la TV Samsung' : 'Recherche envoyée au PC');
   } catch (err) { toast(err.message); }
 };
@@ -3760,6 +3806,25 @@ async function handoffToPhone(screen, payload, title, startSecs) {
   }, 260);
 }
 
+/** Affiche du titre en cours, si le catalogue déjà chargé sur le téléphone la connaît. */
+function findArt(p) {
+  if (!p) return '';
+  const sameSrc = (x) => !p.sourceId || !x.sourceId || x.sourceId === p.sourceId;
+  const pick = (list, test) => (list || []).find((x) => x.image && test(x))?.image || '';
+  if (p.type === 'library') return pick([...(S.library?.movies || []), ...(S.library?.others || [])], (x) => x.libraryId === p.id);
+  if (p.type === 'movie') {
+    const isMovie = (x) => x.id === p.id && sameSrc(x);
+    return pick(S.resume?.items, (x) => x.kind === 'movie' && isMovie(x)) || pick(S.favorites?.movies, isMovie) ||
+      (S.section === 'movies' ? pick(S.browse.items, isMovie) : '') || pick(S.searchRes?.movies, isMovie);
+  }
+  if (p.type === 'episode') {
+    const isSeries = (x) => x.id === p.seriesId && sameSrc(x);
+    return pick(S.resume?.items, (x) => x.kind === 'series' && (x.id === p.id || x.seriesId === p.seriesId) && sameSrc(x)) ||
+      pick(S.favorites?.series, isSeries) || (S.section === 'series' ? pick(S.browse.items, isSeries) : '') || pick(S.searchRes?.series, isSeries);
+  }
+  return '';
+}
+
 function renderPlayer() {
   const root = $('tabPlayer');
   clearPendingIfStarted();
@@ -3770,17 +3835,16 @@ function renderPlayer() {
     stopArmed = false;
     clearTimeout(stopConfirmTimer);
     if (S.pendingLaunch && Date.now() < S.pendingLaunch.until) {
-      const where = S.pendingLaunch.target === 'samsung' ? 'la TV Samsung' : 'le PC';
+      const where = S.pendingLaunch.target === 'samsung' ? 'la TV' : 'le PC';
       root.innerHTML = '<div class="empty" id="playerPendingRoot" style="margin:auto 0">' +
-        '<div class="pulsing" style="font-size:40px;margin-bottom:10px">' + (S.pendingLaunch.target === 'samsung' ? '📺' : '🖥') + '</div>' +
-        '<strong style="color:var(--text);font-size:15.5px">Démarrage sur ' + where + '…</strong><br/>' +
-        '<div style="margin:8px 0 18px;color:#c7d2fe;font-weight:600">' + esc(S.pendingLaunch.title) + '</div>' +
-        '<button type="button" class="btn-sec" style="max-width:220px;margin:0 auto" id="goBrowse">Retour au catalogue</button></div>';
+        '<div class="empty-ico pulsing">' + ic(S.pendingLaunch.target === 'samsung' ? 'tv' : 'pc') + '</div>' +
+        '<strong class="empty-title">' + esc(S.pendingLaunch.title) + '</strong>Démarrage sur ' + where + '…' +
+        '<button type="button" class="btn-sec" style="margin:20px auto 0" id="goBrowse">Retour au catalogue</button></div>';
       $('goBrowse').onclick = () => switchTab('browse');
       return;
     }
     if (!$('playerEmptyRoot')) {
-      root.innerHTML = '<div class="empty" id="playerEmptyRoot" style="margin:auto 0"><div style="font-size:38px;margin-bottom:10px">📺</div><strong style="color:var(--text);font-size:15px">Aucune lecture en cours</strong><br/><br/>Sélectionnez un film, une série, une chaîne ou un programme du Guide TV dans le Catalogue.<br/><br/><button type="button" class="btn-primary" style="max-width:220px;margin:0 auto" id="goBrowse">Ouvrir le catalogue</button></div>';
+      root.innerHTML = '<div class="empty" id="playerEmptyRoot" style="margin:auto 0"><div class="empty-ico">' + ic('playing') + '</div><strong class="empty-title">Aucune lecture en cours</strong>Choisis un film, une série ou une chaîne dans le catalogue.<button type="button" class="btn-primary" style="width:auto;margin:20px auto 0;padding:8px 26px" id="goBrowse">Ouvrir le catalogue</button></div>';
       $('goBrowse').onclick = () => switchTab('browse');
     }
     return;
@@ -3796,6 +3860,7 @@ function renderPlayer() {
   const handoffPayload = isSamsung ? (p.payload || S.lastSamsungPayload) : S.pcPayload;
   const canHandoff = Boolean(S.hlsAvailable && canNativeHls() && handoffPayload);
   const layoutKey = screen + ':' + (isVod ? 'v' : 'l') + ':' + (hasDur ? '1' : '0') + ':' + (bothActive ? '2' : '1') + ':' + (canHandoff ? 'h' : 'n');
+  const artSrc = isVod ? findArt(handoffPayload) : '';
   const existing = $('playerActiveRoot');
 
   if (!existing || existing.dataset.layoutKey !== layoutKey) {
@@ -3804,36 +3869,45 @@ function renderPlayer() {
     stopArmed = false;
     clearTimeout(stopConfirmTimer);
     root.innerHTML = '<div class="player-wrap" id="playerActiveRoot" data-layout-key="' + layoutKey + '">' +
+      (bothActive
+        ? '<div class="player-switch">' +
+            '<button type="button" id="swSamsung" class="' + (isSamsung ? 'active' : '') + '">' + ic('tv') + 'TV Samsung</button>' +
+            '<button type="button" id="swPc" class="' + (!isSamsung ? 'active' : '') + '">' + ic('pc') + 'PC</button>' +
+          '</div>'
+        : '') +
+      '<div class="player-stage" id="pStage"></div>' +
       '<div class="player-top">' +
-        (bothActive
-          ? '<div class="player-switch">' +
-              '<button type="button" id="swSamsung" class="' + (isSamsung ? 'active' : '') + '">📺 TV Samsung</button>' +
-              '<button type="button" id="swPc" class="' + (!isSamsung ? 'active' : '') + '">🖥 PC</button>' +
-            '</div>'
-          : '') +
-        '<span class="badge" id="pBadge"></span>' +
+        '<span class="badge badge-ok" id="pBadge"></span>' +
         '<div class="player-title" id="pTitle"></div>' +
         '<div class="player-meta" id="pMeta"></div>' +
       '</div>' +
       '<div class="player-controls">' +
         (hasDur ? '<div class="seek-wrap"><input type="range" class="range" id="seekBar" min="0" max="1" value="0" aria-label="Progression" /><div class="time-row"><span id="pPos">00:00</span><span id="pDur">00:00</span></div></div>' : '') +
         '<div class="transport">' +
-          '<button type="button" class="tr-sec" id="trPrev">' + (isVod ? '−10s' : (isSamsung ? '−30s' : '◀ Préc.')) + '</button>' +
-          '<button type="button" class="tr-main" id="trToggle" aria-label="Lecture / Pause">▶</button>' +
-          '<button type="button" class="tr-sec" id="trNext">' + (isVod ? '+30s' : (isSamsung ? '+30s' : 'Suiv. ▶')) + '</button>' +
+          (isVod ? '<button type="button" class="tr-sec" id="trBack60" aria-label="Reculer d’une minute">' + ic('back60') + '</button>' : '') +
+          (isVod
+            ? '<button type="button" class="tr-sec" id="trPrev" aria-label="Reculer de 10 secondes">' + JUMP.back10 + '</button>'
+            : isSamsung
+              ? '<button type="button" class="tr-sec" id="trPrev" aria-label="Reculer de 30 secondes">' + ic('back60') + '</button>'
+              : '<button type="button" class="tr-sec" id="trPrev" aria-label="Chaîne précédente">' + ic('prev') + '</button>') +
+          '<button type="button" class="tr-main" id="trToggle" aria-label="Lecture / Pause"></button>' +
+          (isVod || isSamsung
+            ? '<button type="button" class="tr-sec" id="trNext" aria-label="Avancer de 30 secondes">' + JUMP.fwd30 + '</button>'
+            : '<button type="button" class="tr-sec" id="trNext" aria-label="Chaîne suivante">' + ic('next') + '</button>') +
+          (isVod ? '<button type="button" class="tr-sec" id="trFwd60" aria-label="Avancer d’une minute">' + ic('fwd60') + '</button>' : '') +
         '</div>' +
         (isSamsung
-          ? '<div style="font-size:12px;color:var(--muted);text-align:center">Volume : télécommande TV ou barre de son</div>'
-          : '<div class="vol-row"><button type="button" class="icon-btn" id="pMuteBtn" aria-label="Muet">🔊</button><input type="range" class="range" id="volBar" min="0" max="100" value="100" aria-label="Volume" /><span id="pVolPct" style="width:40px;text-align:right;font-size:13px">100%</span></div>') +
+          ? ''
+          : '<div class="vol-row"><button type="button" class="icon-btn" id="pMuteBtn" aria-label="Couper le son">' + ic('volume') + '</button><input type="range" class="range" id="volBar" min="0" max="100" value="100" aria-label="Volume" /><span id="pVolPct" style="width:40px;text-align:right;font-size:13px">100%</span></div>') +
         '<div class="player-actions">' +
-          '<button type="button" class="act-chip" id="pAudio">🎵 Audio</button>' +
-          '<button type="button" class="act-chip" id="pSub">💬 Sous-titres</button>' +
-          (isSamsung ? '<button type="button" class="act-chip" id="pResync">🔄 Sync son</button>' : '') +
-          (isSamsung && !isVod ? '<button type="button" class="act-chip" id="pLiveSync">🛡 Anti-décalage</button>' : '') +
-          (!isSamsung && hasDur ? '<button type="button" class="act-chip" id="pPrevCh">⏮ Précédent</button><button type="button" class="act-chip" id="pNextCh">⏭ Suivant</button>' : '') +
-          (!isSamsung ? '<button type="button" class="act-chip" id="pFs">⛶ Plein écran</button>' : '') +
-          '<button type="button" class="act-chip stop" id="pStop"' + (isSamsung ? ' style="grid-column:1/-1"' : '') + '>⏹ Arrêter</button>' +
-          (canHandoff ? '<button type="button" class="act-chip handoff" id="pHandoffPhone">📱 Basculer sur cet iPhone</button>' : '') +
+          '<button type="button" class="act-chip' + (isSamsung && !isVod ? ' half' : '') + '" id="pAudio"></button>' +
+          '<button type="button" class="act-chip' + (isSamsung && !isVod ? ' half' : '') + '" id="pSub"></button>' +
+          (isSamsung ? '<button type="button" class="act-chip' + (!isVod ? ' half' : '') + '" id="pResync">Sync son</button>' : '') +
+          (isSamsung && !isVod ? '<button type="button" class="act-chip half" id="pLiveSync">Anti-décalage</button>' : '') +
+          (!isSamsung ? '<button type="button" class="act-chip" id="pFs">Plein écran</button>' : '') +
+          (!isSamsung && hasDur ? '<button type="button" class="act-chip half" id="pPrevCh">Précédent</button><button type="button" class="act-chip half" id="pNextCh">Suivant</button>' : '') +
+          (canHandoff ? '<button type="button" class="act-chip handoff" id="pHandoffPhone">' + ic('phone') + '<span>Continuer ici</span></button>' : '') +
+          '<button type="button" class="act-chip stop" id="pStop"' + (canHandoff ? '' : ' style="grid-column:1/-1"') + '>Arrêter</button>' +
         '</div>' +
       '</div></div>';
 
@@ -3888,6 +3962,8 @@ function renderPlayer() {
     $('trToggle').onclick = () => void act('toggle');
     $('trPrev').onclick = () => void (isVod ? act('seekDelta', -10) : (isSamsung ? act('seekDelta', -30) : act('previous')));
     $('trNext').onclick = () => void (isVod ? act('seekDelta', 30) : (isSamsung ? act('seekDelta', 30) : act('next')));
+    if ($('trBack60')) $('trBack60').onclick = () => void act('seekDelta', -60);
+    if ($('trFwd60')) $('trFwd60').onclick = () => void act('seekDelta', 60);
     $('pAudio').onclick = () => void act('cycleAudio', undefined, 'Changement de piste audio demandé');
     $('pSub').onclick = () => void act('cycleSubtitle', undefined, 'Changement de sous-titres demandé');
     if ($('pResync')) $('pResync').onclick = () => void act('resync', undefined, 'Resynchronisation son/image demandée');
@@ -3901,7 +3977,7 @@ function renderPlayer() {
         const hp = isSamsung ? (curP.payload || S.lastSamsungPayload) : S.pcPayload;
         if (!hp) return Promise.resolve();
         const curPos = !curP.live && curP.positionSecs > 5 ? curP.positionSecs : 0;
-        return handoffToPhone(screen, hp, curP.title || 'Lecture sur cet iPhone', curPos);
+        return handoffToPhone(screen, hp, curP.title || 'Lecture sur ce téléphone', curPos);
       });
     }
     $('pStop').onclick = () => {
@@ -3913,7 +3989,7 @@ function renderPlayer() {
         clearTimeout(stopConfirmTimer);
         stopConfirmTimer = setTimeout(() => {
           stopArmed = false;
-          if ($('pStop')) { $('pStop').classList.remove('armed'); $('pStop').textContent = '⏹ Arrêter'; }
+          if ($('pStop')) { $('pStop').classList.remove('armed'); $('pStop').textContent = 'Arrêter'; }
         }, 2500);
         return;
       }
@@ -3923,18 +3999,21 @@ function renderPlayer() {
     };
   }
 
-  $('pBadge').textContent = isSamsung
-    ? (isVod ? '📺 En lecture sur la TV Samsung' : '📡 En direct sur la TV Samsung')
-    : (isVod ? '🖥 En lecture sur le PC' : '📡 En direct sur le PC');
+  const artKey = artSrc || (isVod ? 'vod' : 'live');
+  if ($('pStage').dataset.art !== artKey) {
+    $('pStage').dataset.art = artKey;
+    $('pStage').innerHTML = artSrc ? '<img class="player-art" src="' + esc(artSrc) + '" data-fb-kind="hide" alt="" />' : ic(isSamsung ? 'tv' : 'pc');
+  }
+  setIc($('pBadge'), isSamsung ? 'tv' : 'pc', (isVod ? 'Sur ' : 'En direct sur ') + (isSamsung ? 'la TV' : 'le PC'));
   $('pTitle').textContent = p.title || 'Lecture en cours';
   const metaParts = isSamsung
-    ? [p.local ? 'Fichier local (4K)' : 'Streaming', p.audioTrack, p.subtitleTrack ? ('ST: ' + p.subtitleTrack) : null]
+    ? [p.local ? 'Fichier local' : 'Streaming', p.audioTrack, p.subtitleTrack ? ('sous-titres ' + p.subtitleTrack) : null]
     : [p.source === 'local' ? 'Fichier local' : 'Streaming', p.audioTrack];
-  $('pMeta').textContent = metaParts.filter(Boolean).join(' • ');
-  $('pAudio').textContent = p.audioTrack ? ('🎵 ' + String(p.audioTrack).slice(0, 14)) : '🎵 Audio';
-  $('pSub').textContent = p.subtitleTrack ? ('💬 ' + String(p.subtitleTrack).slice(0, 14)) : '💬 Sous-titres';
-  $('trToggle').textContent = p.state === 'playing' ? '⏸' : '▶';
-  if ($('pMuteBtn')) $('pMuteBtn').textContent = p.muted ? '🔇' : '🔊';
+  $('pMeta').textContent = metaParts.filter(Boolean).join(', ');
+  $('pAudio').innerHTML = '<span>' + esc(p.audioTrack || 'Audio') + '</span>';
+  $('pSub').innerHTML = '<span>' + esc(p.subtitleTrack || 'Sous-titres') + '</span>';
+  $('trToggle').innerHTML = ic(p.state === 'playing' ? 'pause' : 'play');
+  if ($('pMuteBtn')) $('pMuteBtn').innerHTML = ic(p.muted ? 'mute' : 'volume');
   if ($('pFs')) $('pFs').classList.toggle('active', Boolean(p.fullscreen));
   const now = Date.now();
   if (hasDur && $('seekBar')) {
@@ -3944,12 +4023,14 @@ function renderPlayer() {
     $('pDur').textContent = fmtTime(dur);
     if (!dragSeek && now >= seekLockUntil) {
       $('seekBar').value = String(pos);
+      paintRange($('seekBar'));
       $('pPos').textContent = fmtTime(pos);
     }
   }
   if (!isSamsung && !dragVol && now >= volLockUntil && $('volBar')) {
     const vol = Math.round(p.volume ?? 100);
     $('volBar').value = String(vol);
+    paintRange($('volBar'));
     $('pVolPct').textContent = vol + '%';
   }
 }
@@ -3970,9 +4051,9 @@ function renderMini() {
   $('miniTitle').textContent = p.title || ('Lecture sur ' + label);
   const hasDur = isSamsung ? (!p.live && p.durationSecs > 0) : Boolean(p.durationSecs);
   $('miniSub').textContent = hasDur
-    ? ((p.state === 'playing' ? label + ' • ' : label + ' en pause • ') + fmtTime(p.positionSecs))
-    : ('En direct • ' + label);
-  $('miniToggle').textContent = p.state === 'playing' ? '⏸' : '▶';
+    ? label + (p.state === 'playing' ? ', ' : ', en pause à ') + fmtTime(p.positionSecs) + ' sur ' + fmtTime(p.durationSecs)
+    : 'En direct, ' + label;
+  $('miniToggle').innerHTML = ic(p.state === 'playing' ? 'pause' : 'play');
   const pct = hasDur && p.durationSecs > 0 ? Math.max(0, Math.min(100, Math.round(((p.positionSecs || 0) / p.durationSecs) * 100))) : 0;
   if ($('miniProgFill')) $('miniProgFill').style.width = pct + '%';
 }
@@ -3990,11 +4071,13 @@ function switchTab(next) {
   if ($('scrollTopBtn')) {
     $('scrollTopBtn').classList.toggle('show', S.tab === 'browse' && $('tabBrowse').scrollTop > 450);
   }
+  updateScreenTitle();
   renderMini();
 }
 
 /* --- Bottom sheet open/close + swipe-down + History API back-swipe --- */
-const SHEET_IDS = ['targetSheet', 'detailSheet', 'hlsSheet', 'vlcSheet', 'refreshSheet', 'powerSheet'];
+// Toutes les feuilles : une feuille oubliée ici ne pourrait plus se fermer.
+const SHEET_IDS = Array.from(document.querySelectorAll('.backdrop'), (el) => el.id);
 let pushedSheetState = false;
 
 function hasOpenSheet() {
@@ -4349,11 +4432,12 @@ $('miniToggle').onclick = () => {
   const screen = getActivePlayerScreen() || 'pc';
   const cur = screen === 'samsung' ? S.tizen.player : S.player;
   const nextPlaying = cur.state !== 'playing';
-  $('miniToggle').textContent = nextPlaying ? '⏸' : '▶';
+  $('miniToggle').innerHTML = ic(nextPlaying ? 'pause' : 'play');
   void post('/api/player', { action: 'toggle', target: screen }).catch((e) => { toast(e.message); renderMini(); });
 };
 let fbCategory = 'bug';
 $('openFeedback').onclick = () => {
+  closeSheets(false, true);
   const st = $('fbStatus');
   if (st) { st.style.display = 'none'; st.textContent = ''; }
   openSheet('feedbackSheet');
@@ -4372,9 +4456,8 @@ $('fbForm').onsubmit = async (e) => {
   const submitBtn = $('fbSubmit');
   if (msg.length < 5) {
     st.style.display = 'block';
-    st.style.background = 'rgba(239,68,68,0.15)';
-    st.style.color = '#fca5a5';
-    st.textContent = 'Veuillez décrire brièvement votre retour (5 caractères minimum).';
+    st.className = 'fb-status err';
+    st.textContent = 'Décris ton retour en quelques mots (5 caractères minimum).';
     return;
   }
   submitBtn.disabled = true;
@@ -4391,46 +4474,41 @@ $('fbForm').onsubmit = async (e) => {
     st.style.display = 'block';
     st.textContent = '';
     if (r.mode === 'relay') {
-      st.style.background = 'rgba(16,185,129,0.16)';
-      st.style.color = '#a7f3d0';
+      st.className = 'fb-status ok';
       st.appendChild(document.createTextNode('Merci ! Retour enregistré sur GitHub' + (r.issueNumber ? (' (#' + r.issueNumber + ')') : '') + '. '));
       if (r.issueUrl) {
         const a = document.createElement('a');
         a.href = r.issueUrl;
         a.target = '_blank';
         a.rel = 'noreferrer';
-        a.style.color = '#6ee7b7';
         a.textContent = 'Voir le ticket';
         st.appendChild(a);
       }
       $('fbTitle').value = '';
       $('fbMessage').value = '';
     } else {
-      st.style.background = 'rgba(245,158,11,0.16)';
-      st.style.color = '#fde68a';
+      st.className = 'fb-status warn';
       st.appendChild(document.createTextNode((r.relayError || 'Relai indisponible') + ' '));
       if (r.fallbackUrl) {
         const a = document.createElement('a');
         a.href = r.fallbackUrl;
         a.target = '_blank';
         a.rel = 'noreferrer';
-        a.style.color = '#fcd34d';
         a.textContent = 'Ouvrir sur GitHub';
         st.appendChild(a);
       }
     }
   } catch (err) {
     st.style.display = 'block';
-    st.style.background = 'rgba(239,68,68,0.15)';
-    st.style.color = '#fca5a5';
+    st.className = 'fb-status err';
     st.textContent = err && err.message ? err.message : 'Erreur lors de l’envoi.';
   } finally {
     submitBtn.disabled = false;
     submitBtn.textContent = 'Envoyer le retour';
   }
 };
-$('openRefresh').onclick = () => { renderRefreshUi(); openSheet('refreshSheet'); };
-$('openPower').onclick = () => openSheet('powerSheet');
+$('openMenu').onclick = () => openSheet('menuSheet');
+$('openRefresh').onclick = () => { closeSheets(false, true); renderRefreshUi(); openSheet('refreshSheet'); };
 
 $('hlsSwitchVlc').onclick = () => {
   const payload = S.hls?.payload;
@@ -4483,14 +4561,14 @@ if ($('hlsFsBtn')) {
     if (S.hls?.nextEp) {
       $('hlsStatus').style.display = 'block';
       $('hlsStatus').className = 'hls-note';
-      $('hlsStatus').textContent = 'Épisode terminé ! Touchez « ⏭ Suivant » pour lancer la suite.';
+      $('hlsStatus').textContent = 'Épisode terminé. Touche « Suivant » pour lancer la suite.';
     }
   };
   hv.onerror = () => {
     if (!S.hls?.started || S.hls.preemptedByTv) return;
     $('hlsStatus').style.display = 'block';
     $('hlsStatus').className = 'hls-note err';
-    $('hlsStatus').textContent = 'La lecture a été interrompue. Touchez « Réessayer » ou « Ouvrir dans VLC ».';
+    $('hlsStatus').textContent = 'La lecture a été interrompue. Touche « Réessayer » ou « Ouvrir dans VLC ».';
     $('hlsRetryBtn').style.display = 'flex';
   };
   hv.ontimeupdate = () => {
@@ -4564,7 +4642,7 @@ $('vlcCopyBtn').onclick = async () => {
   let copied = false;
   try { copied = document.execCommand('copy'); } catch {}
   ta.remove();
-  toast(copied ? 'Lien copié dans le presse-papiers' : 'Ouvrez « Aide & lien réseau brut » ci-dessous');
+  toast(copied ? 'Lien copié dans le presse-papiers' : 'Ouvre « Aide & lien réseau brut » ci-dessous');
 };
 
 document.querySelectorAll('[data-ref]').forEach((b) => (b.onclick = async () => {
