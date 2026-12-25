@@ -40,7 +40,7 @@ import io.tv2026.android.core.player.PlayerKind
 import io.tv2026.android.core.player.SwitchableEngine
 import io.tv2026.android.core.player.VlcPlayerEngine
 import io.tv2026.android.ui.common.factory
-import io.tv2026.android.ui.theme.Tv2026Theme
+import io.tv2026.android.ui.theme.ZappTheme
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -219,7 +219,7 @@ class PlayerActivity : ComponentActivity() {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
         setContent {
-            Tv2026Theme {
+            ZappTheme {
                 val next by vm.nextEpisode.collectAsState()
                 // Same TV / phone choice as the main screen (pick lists open on the current choice…).
                 val uiMode by (application as Tv2026App).container.settings.uiMode.collectAsState()

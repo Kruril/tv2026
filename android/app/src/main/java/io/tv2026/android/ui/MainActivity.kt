@@ -1,5 +1,13 @@
 package io.tv2026.android.ui
 
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.statusBarsPadding
+import io.tv2026.android.ui.common.SearchDock
+import io.tv2026.android.ui.common.ZappTopBar
+import androidx.compose.foundation.Image
+import androidx.compose.ui.res.painterResource
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.verticalScroll
 import io.tv2026.android.ui.common.compactHeight
@@ -17,12 +25,14 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import io.tv2026.android.core.download.DownloadService
 import kotlinx.coroutines.launch
-import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import io.tv2026.android.Tv2026App
-import io.tv2026.android.ui.downloads.DownloadsScreen
+import io.tv2026.android.ui.mine.MineScreen
+import io.tv2026.android.ui.mine.MineSection
+import io.tv2026.android.ui.search.SearchScreen
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -54,8 +64,6 @@ import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -79,7 +87,7 @@ import io.tv2026.android.ui.common.appContainer
 import io.tv2026.android.ui.home.HomeScreen
 import io.tv2026.android.ui.live.LiveScreen
 import io.tv2026.android.ui.settings.SettingsScreen
-import io.tv2026.android.ui.theme.Tv2026Theme
+import io.tv2026.android.ui.theme.ZappTheme
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -87,7 +95,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         openRequest.value = intent?.getStringExtra(EXTRA_OPEN)
         setContent {
-            Tv2026Theme {
+            ZappTheme {
                 androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) {
                     AppRoot(openRequest)
                     io.tv2026.android.ui.live.ReminderBanner()
@@ -152,7 +160,7 @@ private enum class Tab(val route: String, val label: String, val icon: ImageVect
     MOVIES("movies", "Films", Icons.Default.Movie),
     SERIES("series", "Séries", Icons.Default.VideoLibrary),
     LIVE("live", "Direct", Icons.Default.LiveTv),
-    DOWNLOADS("downloads", "Fichiers", Icons.Default.Download),
+    MINE("mine", "Mes titres", Icons.Default.Bookmarks),
     SETTINGS("settings", "Réglages", Icons.Default.Settings),
 }
 
@@ -161,9 +169,11 @@ private enum class Tab(val route: String, val label: String, val icon: ImageVect
 private fun AppRoot(openRequest: MutableState<String?>) {
     val nav = rememberNavController()
     val open by openRequest
+    var mineSection by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(MineSection.STARTED) }
     LaunchedEffect(open) {
         if (open == MainActivity.OPEN_DOWNLOADS) {
-            nav.navigate(Tab.DOWNLOADS.route) { launchSingleTop = true }
+            mineSection = MineSection.DOWNLOADS
+            nav.navigate(Tab.MINE.route) { launchSingleTop = true }
             openRequest.value = null
         }
     }
@@ -256,7 +266,16 @@ private fun AppRoot(openRequest: MutableState<String?>) {
                 CatalogScreen(CatalogKind.SERIES, onOpenActor = { a -> openDetail(Tab.SERIES, a.copy(series = true).route()) }) { id -> openDetail(Tab.SERIES, "show/$id") }
             } }
             composable(Tab.LIVE.route) { Page(Tab.LIVE) { LiveScreen() } }
-            composable(Tab.DOWNLOADS.route) { Page(Tab.DOWNLOADS) { DownloadsScreen() } }
+            composable(Tab.MINE.route) { Page(Tab.MINE) {
+                MineScreen(
+                    mineSection, { mineSection = it },
+                    onOpenMovie = { id -> openDetail(Tab.MINE, "movie/$id") },
+                    onOpenSeries = { id -> openDetail(Tab.MINE, "show/$id") },
+                )
+            } }
+            composable(SEARCH) {
+                SearchScreen({ nav.popBackStack() }, onOpenMovie = { id -> nav.navigate("movie/$id") }, onOpenSeries = { id -> nav.navigate("show/$id") })
+            }
             composable(Tab.SETTINGS.route) { Page(Tab.SETTINGS) { SettingsScreen() } }
             composable("movie/{id}", listOf(navArgument("id") { type = NavType.LongType })) {
                 MovieDetailScreen(
@@ -322,6 +341,7 @@ private fun AppRoot(openRequest: MutableState<String?>) {
                                 enter = { currentTab?.let(tabFocus::getValue) ?: FocusRequester.Default }
                             }.focusGroup(),
                         ) {
+                            Image(painterResource(io.tv2026.android.R.drawable.zapp_logo), "Zapp", Modifier.size(36.dp))
                             Spacer(Modifier.weight(1f))
                             Tab.entries.forEach { tab ->
                                 NavigationRailItem(
@@ -372,7 +392,7 @@ private fun AppRoot(openRequest: MutableState<String?>) {
                 Row(Modifier.fillMaxSize().padding(padding)) {
                     // The Scaffold already keeps clear of the system bars (insets once, not twice);
                     // six tabs don't fit every phone's height: the rail scrolls, centred when it fits.
-                    NavigationRail(windowInsets = androidx.compose.foundation.layout.WindowInsets(0)) {
+                    NavigationRail(containerColor = MaterialTheme.colorScheme.background, windowInsets = androidx.compose.foundation.layout.WindowInsets(0)) {
                         Column(
                             Modifier.fillMaxHeight().verticalScroll(androidx.compose.foundation.rememberScrollState()),
                             verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
@@ -391,25 +411,31 @@ private fun AppRoot(openRequest: MutableState<String?>) {
                 }
             }
         } else {
+            // Phone: the sections at the top, always in sight; the search under the thumb (Films,
+            // Séries and Direct have their own field there).
             Scaffold(
-                bottomBar = {
-                    if (onTab) {
-                        NavigationBar {
-                            Tab.entries.forEach { tab ->
-                                NavigationBarItem(
-                                    selected = isCurrent(tab),
-                                    onClick = { if (tab == currentTab) enterCurrent++ else goTo(tab) },
-                                    icon = { Icon(tab.icon, null) },
-                                    label = { Text(tab.label, maxLines = 1, softWrap = false) },
-                                )
-                            }
-                        }
+                topBar = {
+                    if (onTab) Column(Modifier.statusBarsPadding()) {
+                        ZappTopBar(
+                            SECTIONS.map { it.label }, SECTIONS.indexOf(currentTab), settingsOpen = currentTab == Tab.SETTINGS,
+                            onSettings = { if (currentTab != Tab.SETTINGS) goTo(Tab.SETTINGS) },
+                        ) { i -> if (SECTIONS[i] != currentTab) goTo(SECTIONS[i]) }
                     }
                 },
-            ) { padding -> host(Modifier.padding(padding)) }
+            ) { padding ->
+                Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
+                    host(Modifier.weight(1f))
+                    if (currentTab == Tab.HOME || currentTab == Tab.MINE) SearchDock { nav.navigate(SEARCH) { launchSingleTop = true } }
+                }
+            }
         }
     }
 }
+
+private const val SEARCH = "search"
+
+/** Phone: the sections of the top bar (Réglages is behind its button). */
+private val SECTIONS = Tab.entries - Tab.SETTINGS
 
 /** The start destination is decided once, on first composition. */
 @Composable

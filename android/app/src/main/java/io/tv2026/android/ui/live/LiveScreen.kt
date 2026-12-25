@@ -1,5 +1,10 @@
 package io.tv2026.android.ui.live
 
+import io.tv2026.android.ui.common.Pill
+import io.tv2026.android.ui.common.searchFieldColors
+import io.tv2026.android.ui.theme.ZappColors
+import io.tv2026.android.ui.common.ZappProgress
+import io.tv2026.android.ui.common.ZappChip
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.focus.focusProperties
 import io.tv2026.android.core.data.LiveList
@@ -51,7 +56,6 @@ import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Icon
@@ -271,31 +275,29 @@ fun LiveScreen() {
         // Favoris, Récentes, Tout: under the field, or beside it on a phone in landscape.
         val chipRow: @androidx.compose.runtime.Composable (Modifier) -> Unit = { modifier ->
             LazyRow(modifier.tvChipRow(chips), contentPadding = if (io.tv2026.android.ui.common.LocalTvMode.current) PaddingValues(horizontal = 12.dp, vertical = 10.dp) else PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val chipShape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp)
                 item {
                     val on = special == LiveSpecial.FAVORITES
-                    FilterChip(on, { vm.pickSpecial(LiveSpecial.FAVORITES) }, { Text("Favoris") },
+                    ZappChip(on, { vm.pickSpecial(LiveSpecial.FAVORITES) }, "Favoris",
                         leadingIcon = { Icon(Icons.Default.Star, null, Modifier.size(18.dp)) },
-                        modifier = Modifier.tvSelectedChip(chips, on).tvFocus(chipShape, 1.05f))
+                        modifier = Modifier.tvSelectedChip(chips, on))
                 }
                 item {
                     val on = special == LiveSpecial.RECENTS
-                    FilterChip(on, { vm.pickSpecial(LiveSpecial.RECENTS) }, { Text("Récentes") }, modifier = Modifier.tvSelectedChip(chips, on).tvFocus(chipShape, 1.05f))
+                    ZappChip(on, { vm.pickSpecial(LiveSpecial.RECENTS) }, "Récentes", modifier = Modifier.tvSelectedChip(chips, on))
                 }
                 item {
                     val on = special == null && selected == null
-                    FilterChip(on, { vm.pickCategory(null) }, { Text("Tout") }, modifier = Modifier.tvSelectedChip(chips, on).tvFocus(chipShape, 1.05f))
+                    ZappChip(on, { vm.pickCategory(null) }, "Toutes", modifier = Modifier.tvSelectedChip(chips, on))
                 }
             }
         }
-        androidx.compose.foundation.layout.Row(
-            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+        // Phone held upright: the search field and its buttons at the bottom, under the thumb.
+        val atBottom = !tv && !compact
+        val searchRow: @androidx.compose.runtime.Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
             OutlinedTextField(
                 search, { vm.search.value = it },
                 Modifier.weight(1f).focusRequester(searchFocus).tvAboveChips(if (several) providerChips else chips).tvTextField(searchField), readOnly = searchField.readOnly,
-                singleLine = true, keyboardOptions = tvKeyboard(), placeholder = { Text(if (tv) "Rechercher une chaîne" else "Rechercher", maxLines = 1) },
+                singleLine = true, shape = Pill, colors = searchFieldColors(), keyboardOptions = tvKeyboard(), placeholder = { Text(if (tv) "Rechercher une chaîne" else "Rechercher", maxLines = 1) },
                 leadingIcon = { Icon(Icons.Default.Search, null) },
                 // On TV the buttons sit next to the field, where the remote can reach them.
                 trailingIcon = if (tv) null else ({ androidx.compose.foundation.layout.Row { searchActions() } }),
@@ -305,6 +307,7 @@ fun LiveScreen() {
             else viewButton()
             if (compact) chipRow(Modifier.widthIn(max = 360.dp))
         }
+        if (!atBottom) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, content = searchRow)
         if (several) {
             // Several providers: Direct shows one at a time (channels are not merged).
             LazyRow(Modifier.tvChipRow(providerChips), contentPadding = if (tv) PaddingValues(horizontal = 12.dp, vertical = 10.dp) else PaddingValues(horizontal = 12.dp),
@@ -312,8 +315,8 @@ fun LiveScreen() {
                 item { Text("Fournisseur :", style = MaterialTheme.typography.bodyMedium) }
                 items(providers, key = { it.id }) { p ->
                     val on = p.id == provider
-                    FilterChip(on, { vm.pickProvider(p.id) }, { Text(p.name) },
-                        modifier = Modifier.tvSelectedChip(providerChips, on).tvFocus(androidx.compose.foundation.shape.RoundedCornerShape(8.dp), 1.05f))
+                    ZappChip(on, { vm.pickProvider(p.id) }, p.name,
+                        modifier = Modifier.tvSelectedChip(providerChips, on))
                 }
             }
         }
@@ -325,6 +328,7 @@ fun LiveScreen() {
                 modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 4.dp),
             )
         }
+        Column(Modifier.weight(1f)) {
         val emptyList = channels.itemCount == 0 && channels.loadState.refresh is androidx.paging.LoadState.NotLoading && found.isEmpty()
         if (total == 0) {
             CenteredMessage("Aucune chaîne. Lancez « Tout mettre à jour » dans les Réglages.")
@@ -370,6 +374,8 @@ fun LiveScreen() {
                 }
             }
         }
+        }
+        if (atBottom) io.tv2026.android.ui.common.Dock(searchRow)
     }
     open?.let { ch -> EpgDialog(ch, vm, onWatch = { open = null; watch(ch) }, onDismiss = { open = null }) }
     sheet?.let { (ch, slot) ->
@@ -466,9 +472,9 @@ private fun ChannelRow(
                     onNow.title, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 )
-                androidx.compose.material3.LinearProgressIndicator(
-                    progress = { io.tv2026.android.core.epg.GuideCursor.progress(onNow, now) },
-                    modifier = Modifier.fillMaxWidth(if (tv) 0.6f else 0.9f).padding(top = 3.dp),
+                ZappProgress(
+                    io.tv2026.android.core.epg.GuideCursor.progress(onNow, now),
+                    Modifier.fillMaxWidth(if (tv) 0.6f else 0.9f).padding(top = 3.dp),
                 )
             }
         }
@@ -491,7 +497,7 @@ private fun ChannelRow(
             Icon(
                 if (favorite) Icons.Default.Star else Icons.Default.StarBorder,
                 if (favorite) "Retirer des favoris" else "Ajouter aux favoris",
-                tint = if (favorite) Color(0xFFFBBF24) else LocalContentColor.current,
+                tint = if (favorite) ZappColors.Butter else LocalContentColor.current,
             )
         }
         IconButton(onClick = onInfo, modifier = button.tvFocus(round, 1.1f)) { Icon(Icons.Default.Info, "Programme") }

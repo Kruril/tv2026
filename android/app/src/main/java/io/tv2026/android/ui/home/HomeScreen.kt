@@ -1,5 +1,8 @@
 package io.tv2026.android.ui.home
 
+import io.tv2026.android.ui.theme.ZappColors
+import kotlinx.coroutines.flow.map
+import io.tv2026.android.ui.common.ZappProgress
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import io.tv2026.android.ui.common.tvReturnFocus
 import androidx.compose.ui.input.key.type
@@ -36,7 +39,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -74,7 +76,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
 
-/** Accueil: "Ma liste", "Continuer à regarder", then (with a TMDB key) this week's trending titles. */
+/** Accueil: the title to resume (phone) or "Ma liste" (TV), what is on tonight, "en cours", then (with a TMDB key) this week's trending titles. */
 @Composable
 fun HomeScreen(onOpenMovie: (Long) -> Unit, onOpenSeries: (Long) -> Unit, onOpenSettings: () -> Unit) {
     val container = appContainer()
@@ -125,14 +127,21 @@ fun HomeScreen(onOpenMovie: (Long) -> Unit, onOpenSeries: (Long) -> Unit, onOpen
         )
     }
 
+    val tv = LocalTvMode.current
+    val latest by vm.latest.collectAsStateWithLifecycle()
+    val hero = latest?.takeIf { !tv }
     LazyColumn(
         Modifier.fillMaxSize(),
         contentPadding = PaddingValues(vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
-        item(key = "title") { Text("Accueil", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(horizontal = 16.dp)) }
+        if (tv) item(key = "title") { Text("Accueil", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(horizontal = 16.dp)) }
+        // Phone: the last title started, in one tap; "Ma liste" is in "Mes titres".
+        if (hero != null) item(key = "hero") {
+            ResumeHero(hero, onOpen = { openContinue(context, hero, onOpenMovie, onOpenSeries) }) { PlayerActivity.start(context, hero.request()) }
+        }
 
-        if (myList.isNotEmpty()) item(key = "my-list") {
+        if (tv && myList.isNotEmpty()) item(key = "my-list") {
             Row("Ma liste") {
                 items(myList, key = { "l:${it.entry.kind}:${it.entry.id}" }) { item ->
                     val e = item.entry
@@ -165,9 +174,11 @@ fun HomeScreen(onOpenMovie: (Long) -> Unit, onOpenSeries: (Long) -> Unit, onOpen
             }
         }
 
-        val resumeMovies = resume.filter { it.kind == MediaKind.MOVIE }
-        val resumeEpisodes = resume.filter { it.kind == MediaKind.EPISODE }
-        for ((title, list) in listOf("Films en cours" to resumeMovies, "Séries en cours" to resumeEpisodes)) {
+        val rows = if (tv) listOf(
+            "Films en cours" to resume.filter { it.kind == MediaKind.MOVIE },
+            "Séries en cours" to resume.filter { it.kind == MediaKind.EPISODE },
+        ) else listOf("En cours" to resume.filter { it.kind != hero?.kind || it.id != hero.id })
+        for ((title, list) in rows) {
             if (list.isEmpty()) continue
             item(key = title) {
                 Row(title) {
@@ -177,13 +188,7 @@ fun HomeScreen(onOpenMovie: (Long) -> Unit, onOpenSeries: (Long) -> Unit, onOpen
                             item,
                             // Opens the page (the exact version watched, "Reprendre" ready, episodes
                             // left…) rather than playing straight away.
-                            onPlay = {
-                                when {
-                                    item.kind == MediaKind.MOVIE -> onOpenMovie(item.id)
-                                    item.parentId != null -> onOpenSeries(item.parentId)
-                                    else -> PlayerActivity.start(context, item.request())
-                                }
-                            },
+                            onPlay = { openContinue(context, item, onOpenMovie, onOpenSeries) },
                             onRemove = {
                                 // Remote: move to the neighbouring card before this one disappears,
                                 // otherwise the focus falls back to the side menu.
@@ -265,7 +270,10 @@ private fun Hint(text: String) {
  * stay): ✕ on the poster (phone), "Retirer" under it (TV), or a long press.
  */
 @Composable
-private fun ContinueCard(item: ContinueItem, onPlay: () -> Unit, onRemove: () -> Unit, removeFocus: FocusRequester, focusKey: String) =
+internal fun ContinueCard(
+    item: ContinueItem, onPlay: () -> Unit, onRemove: () -> Unit, removeFocus: FocusRequester, focusKey: String,
+    modifier: Modifier = Modifier.width(posterWidth()),
+) =
     ListCard(
         item.title, item.image,
         when {
@@ -274,16 +282,16 @@ private fun ContinueCard(item: ContinueItem, onPlay: () -> Unit, onRemove: () ->
             item.upNext -> "À suivre : ${item.subtitle.orEmpty()}"
             else -> item.subtitle.orEmpty()
         },
-        item.progress, item.newEpisodes, playIcon = true, onPlay, onRemove, removeFocus, focusKey,
+        item.progress, item.newEpisodes, playIcon = true, onPlay, onRemove, removeFocus, focusKey, modifier,
     )
 
 /** A card of the rows with "Retirer": "en cours" and "Ma liste". */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ListCard(
+internal fun ListCard(
     title: String, image: String?, line: String, progress: Float, newEpisodes: Int, playIcon: Boolean,
     onPlay: () -> Unit, onRemove: () -> Unit, removeFocus: FocusRequester, focusKey: String,
-    versions: Int = 1,
+    modifier: Modifier = Modifier.width(posterWidth()), versions: Int = 1,
 ) {
     var menu by remember { mutableStateOf(false) }
     val tv = LocalTvMode.current
@@ -300,7 +308,7 @@ private fun ListCard(
         }
         true
     }
-    Column(Modifier.width(posterWidth())) {
+    Column(modifier) {
     Column(
         Modifier.fillMaxWidth().focusRequester(removeFocus).tvReturnFocus(focusKey).then(remote).tvFocus()
             .combinedClickable(onClick = onPlay, onLongClick = { menu = true }),
@@ -337,9 +345,9 @@ private fun ListCard(
                     .background(Color(0xCC000000)).padding(horizontal = 4.dp, vertical = 1.dp),
                 style = MaterialTheme.typography.labelSmall, color = Color.White,
             )
-            if (progress > 0f) LinearProgressIndicator(
-                progress = { progress },
-                modifier = Modifier.fillMaxWidth().align(Alignment.BottomCenter),
+            if (progress > 0f) ZappProgress(
+                progress,
+                Modifier.fillMaxWidth().align(Alignment.BottomCenter),
             )
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 DropdownMenuItem(text = { Text("Retirer de la liste") }, onClick = { menu = false; onRemove() })
@@ -371,6 +379,9 @@ private fun posterWidth() = if (LocalTvMode.current) 150.dp else 120.dp
 /** Null until loaded: the page is drawn once, complete (see [HomeScreen]). */
 class HomeViewModel(home: HomeRepository, newEpisodes: io.tv2026.android.core.data.NewEpisodes, myList: io.tv2026.android.core.data.MyList) : ViewModel() {
     val myList: StateFlow<List<io.tv2026.android.core.data.MyListItem>?> = myList.items.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    /** The last title started and not finished (or its next episode). */
+    val latest: StateFlow<ContinueItem?> =
+        home.continueWatching.map { list -> list.firstOrNull { !it.finished } }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
     /** Series with new episodes come first in their row, with a badge. */
     val resume: StateFlow<List<ContinueItem>?> =
         kotlinx.coroutines.flow.combine(home.continueWatching, newEpisodes.unseen) { list, unseen ->
@@ -379,6 +390,46 @@ class HomeViewModel(home: HomeRepository, newEpisodes: io.tv2026.android.core.da
         }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
     val movies: StateFlow<List<io.tv2026.android.core.db.VodStreamEntity>?> = home.trendingMovies.stateIn(viewModelScope, SharingStarted.Eagerly, null)
     val shows: StateFlow<List<io.tv2026.android.core.db.SeriesEntity>?> = home.trendingSeries.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+}
+
+/** Opens the page (the exact version watched, "Reprendre" ready, episodes left…) rather than playing. */
+internal fun openContinue(context: android.content.Context, item: ContinueItem, onOpenMovie: (Long) -> Unit, onOpenSeries: (Long) -> Unit) = when {
+    item.kind == MediaKind.MOVIE -> onOpenMovie(item.id)
+    item.parentId != null -> onOpenSeries(item.parentId)
+    else -> PlayerActivity.start(context, item.request())
+}
+
+/** Phone, top of Accueil: the last title started. "Reprendre" plays, the rest opens its page. */
+@Composable
+private fun ResumeHero(item: ContinueItem, onOpen: () -> Unit, onPlay: () -> Unit) {
+    androidx.compose.material3.Surface(
+        onClick = onOpen, shape = MaterialTheme.shapes.large, color = ZappColors.Raised,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+    ) {
+        androidx.compose.foundation.layout.Row(Modifier.padding(14.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.width(104.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
+                item.image?.let { AsyncImage(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(item.title, style = MaterialTheme.typography.titleLarge, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                val left = (item.durationMs - item.positionMs) / 60_000
+                listOfNotNull(
+                    item.subtitle?.takeIf { it.isNotBlank() },
+                    if (item.upNext) "À suivre" else if (left > 0) "Il reste ${io.tv2026.android.ui.common.formatDuration(left * 60)}" else null,
+                ).forEach {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (item.progress > 0f) ZappProgress(item.progress, Modifier.padding(top = 6.dp).fillMaxWidth())
+                androidx.compose.material3.Button(
+                    onPlay, Modifier.fillMaxWidth().padding(top = 6.dp), shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                ) {
+                    Icon(Icons.Default.PlayArrow, null)
+                    Text(if (item.upNext) "Lire la suite" else "Reprendre", Modifier.padding(start = 6.dp), maxLines = 1)
+                }
+            }
+        }
+    }
 }
 
 /** A programme of "Ce soir à la TV": channel, time, title. */
@@ -393,7 +444,7 @@ private fun TonightCard(
     val now = System.currentTimeMillis() / 1000
     val time = if (p.start <= now) "En cours" else io.tv2026.android.ui.live.hhmm(p.start)
     androidx.compose.material3.Surface(
-        shape = shape, color = MaterialTheme.colorScheme.surfaceVariant,
+        shape = shape, color = MaterialTheme.colorScheme.surfaceVariant, contentColor = MaterialTheme.colorScheme.onSurface,
         modifier = Modifier.width(220.dp).tvFocus(shape, 1.05f).clickable(onClick = onOpen),
     ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {

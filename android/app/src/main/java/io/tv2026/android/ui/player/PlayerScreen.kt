@@ -1,5 +1,7 @@
 package io.tv2026.android.ui.player
 
+import io.tv2026.android.ui.common.ZappProgress
+import io.tv2026.android.ui.theme.ZappColors
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
@@ -301,7 +303,7 @@ private fun StatusLayer(ui: PlaybackUi, controller: PlaybackController, onClose:
                 // End of an episode: "Épisode suivant" first, focused, so OK goes on.
                 val nextFocus = remember { FocusRequester() }
                 next?.let { n ->
-                    Text(n.subtitle ?: "", color = Color(0xFFCBD5E1), style = MaterialTheme.typography.bodyMedium)
+                    Text(n.subtitle ?: "", color = ZappColors.Soft, style = MaterialTheme.typography.bodyMedium)
                     LaunchedEffect(n) { runCatching { nextFocus.requestFocus() } }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -361,12 +363,12 @@ private fun Controls(
                 Text(req?.title ?: "", color = Color.White, style = MaterialTheme.typography.titleMedium,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 req?.subtitle?.let {
-                    Text(it, color = Color(0xFFCBD5E1), style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                    Text(it, color = ZappColors.Soft, style = MaterialTheme.typography.bodySmall, maxLines = 1)
                 }
             }
             if (live) {
-                Text("EN DIRECT", color = Color.White, style = MaterialTheme.typography.labelMedium,
-                    modifier = Modifier.background(Color(0xFFDC2626), RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 2.dp))
+                Text("EN DIRECT", color = ZappColors.OnNeon, style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.background(ZappColors.Neon, RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 2.dp))
             }
         }
 
@@ -497,7 +499,7 @@ private fun ResumeChip(ui: PlaybackUi, controller: PlaybackController) {
     if (!visible) return
     Box(Modifier.fillMaxSize().safeDrawingPadding().padding(bottom = 96.dp, start = 16.dp), contentAlignment = Alignment.BottomStart) {
         Row(
-            Modifier.background(Color(0xE6111827), RoundedCornerShape(8.dp)).padding(start = 12.dp),
+            Modifier.background(ZappColors.Raised.copy(alpha = 0.9f), RoundedCornerShape(8.dp)).padding(start = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text("Reprise à ${formatTime(ui.resumedFromMs)}", color = Color.White, style = MaterialTheme.typography.bodySmall)
@@ -576,24 +578,24 @@ private fun ChannelBanner(
     val (now, next) = guide
     Row(
         Modifier.safeDrawingPadding().padding(24.dp)
-            .background(Color(0xE60F172A), RoundedCornerShape(12.dp)).padding(horizontal = 16.dp, vertical = 12.dp),
+            .background(ZappColors.Ink.copy(alpha = 0.9f), RoundedCornerShape(12.dp)).padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         if (ch.icon != null) coil.compose.AsyncImage(ch.icon, null, Modifier.size(56.dp), contentScale = androidx.compose.ui.layout.ContentScale.Fit)
         Column {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ch.number?.let { Text("$it", color = Color(0xFFFBBF24), style = MaterialTheme.typography.titleLarge) }
+                ch.number?.let { Text("$it", color = ZappColors.Butter, style = MaterialTheme.typography.titleLarge) }
                 Text(ch.name, color = Color.White, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            (now?.title ?: onNow)?.let { Text("Maintenant : $it", color = Color(0xFFCBD5E1), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-            if (now != null) androidx.compose.material3.LinearProgressIndicator(
-                progress = { io.tv2026.android.core.epg.GuideCursor.progress(now, System.currentTimeMillis() / 1000) },
-                modifier = Modifier.width(220.dp).padding(vertical = 4.dp),
+            (now?.title ?: onNow)?.let { Text("Maintenant : $it", color = ZappColors.Soft, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            if (now != null) ZappProgress(
+                io.tv2026.android.core.epg.GuideCursor.progress(now, System.currentTimeMillis() / 1000),
+                Modifier.width(220.dp).padding(vertical = 4.dp),
             )
             next?.let {
                 Text(
                     "Ensuite ${io.tv2026.android.ui.live.hhmm(it.start)} : ${it.title}",
-                    color = Color(0xFF94A3B8), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    color = ZappColors.Muted, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
         }
