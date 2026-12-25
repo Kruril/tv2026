@@ -1,5 +1,6 @@
 package io.tv2026.android.ui.live
 
+import io.tv2026.android.ui.common.TvTitle
 import io.tv2026.android.ui.common.Pill
 import io.tv2026.android.ui.common.searchFieldColors
 import io.tv2026.android.ui.theme.ZappColors
@@ -177,8 +178,9 @@ class LiveViewModel(
     suspend fun epg(streamId: Long): List<EpgEntry> = repo.shortEpg(streamId)
 }
 
+/** [guide]: the guide grid only, "Guide TV" in the TV's menu (on phones, a button of Direct). */
 @Composable
-fun LiveScreen() {
+fun LiveScreen(guide: Boolean = false) {
     val container = appContainer()
     val vm: LiveViewModel = viewModel(factory = factory { LiveViewModel(container.catalog, container.liveChannels, container.guideReader) })
     // Epoch seconds, ticking each minute: what is on now, progress bars, the guide's now line.
@@ -188,7 +190,7 @@ fun LiveScreen() {
             value = System.currentTimeMillis() / 1000
         }
     }
-    var grid by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var grid by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(guide) }
     var sheet by remember { mutableStateOf<Pair<LiveStreamEntity, io.tv2026.android.core.epg.GuideLayout.Slot>?>(null) }
     var dayList by remember { mutableStateOf<LiveStreamEntity?>(null) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
@@ -269,7 +271,6 @@ fun LiveScreen() {
                     Icon(Icons.Default.Notifications, "Mes rappels")
                 }
             }
-            if (tv) viewButton()
         }
         val compact = !tv && io.tv2026.android.ui.common.compactHeight()
         // Favoris, Récentes, Tout: under the field, or beside it on a phone in landscape.
@@ -294,6 +295,7 @@ fun LiveScreen() {
         // Phone held upright: the search field and its buttons at the bottom, under the thumb.
         val atBottom = !tv && !compact
         val searchRow: @androidx.compose.runtime.Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
+            if (tv) TvTitle(if (guide) "Guide TV" else "Direct")
             OutlinedTextField(
                 search, { vm.search.value = it },
                 Modifier.weight(1f).focusRequester(searchFocus).tvAboveChips(if (several) providerChips else chips).tvTextField(searchField), readOnly = searchField.readOnly,

@@ -408,16 +408,21 @@ fun Modifier.tvSelectedChip(row: TvChipRow, selected: Boolean): Modifier {
  */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-fun TvKeepFocusedVisible(content: @Composable () -> Unit) {
+fun TvKeepFocusedVisible(
+    /** More room before the element: the title of its row. */
+    before: androidx.compose.ui.unit.Dp = 12.dp,
+    content: @Composable () -> Unit,
+) {
     if (!LocalTvMode.current) return content()
     val margin = with(androidx.compose.ui.platform.LocalDensity.current) { 12.dp.toPx() }
-    val spec = remember(margin) {
+    val marginBefore = with(androidx.compose.ui.platform.LocalDensity.current) { before.toPx() }
+    val spec = remember(margin, marginBefore) {
         object : androidx.compose.foundation.gestures.BringIntoViewSpec {
             override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
                 // The focused element is drawn 5 % larger (tvFocus zoom, from its centre) than
                 // the size given here.
                 val grow = size * 0.05f
-                val start = offset - margin - grow / 2
+                val start = offset - marginBefore - grow / 2
                 val end = offset + size + grow / 2 + margin - containerSize
                 return when {
                     // Can't fit (poster about as tall as the screen): always keep its bottom (the

@@ -46,9 +46,16 @@ fun ZappChip(
     modifier = modifier.tvFocus(Pill, 1.05f),
     leadingIcon = leadingIcon,
     shape = Pill,
-    colors = FilterChipDefaults.filterChipColors(
+    // TV: as in the Samsung / LG app, a coral tint and border.
+    colors = if (LocalTvMode.current) FilterChipDefaults.filterChipColors(
+        labelColor = ZappColors.Soft, iconColor = ZappColors.Soft,
+        selectedContainerColor = ZappColors.Coral.copy(alpha = 0.16f), selectedLabelColor = ZappColors.Chalk, selectedLeadingIconColor = ZappColors.Coral,
+    ) else FilterChipDefaults.filterChipColors(
         labelColor = ZappColors.Soft, iconColor = ZappColors.Soft,
         selectedContainerColor = ZappColors.Chalk, selectedLabelColor = ZappColors.Ink, selectedLeadingIconColor = ZappColors.Ink,
+    ),
+    border = FilterChipDefaults.filterChipBorder(
+        true, selected, selectedBorderColor = if (LocalTvMode.current) ZappColors.Coral else Color.Transparent, selectedBorderWidth = if (LocalTvMode.current) 1.dp else 0.dp,
     ),
 )
 

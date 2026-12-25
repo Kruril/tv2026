@@ -1,13 +1,20 @@
 package io.tv2026.android.ui
 
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.StarBorder
+import io.tv2026.android.ui.common.TV_CONTENT_START
+import io.tv2026.android.ui.common.TvRail
+import io.tv2026.android.ui.common.TvRailItem
+import io.tv2026.android.ui.mine.TvLibraryScreen
+import io.tv2026.android.ui.mine.TvMyListScreen
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.statusBarsPadding
 import io.tv2026.android.ui.common.SearchDock
 import io.tv2026.android.ui.common.ZappTopBar
-import androidx.compose.foundation.Image
-import androidx.compose.ui.res.painterResource
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.verticalScroll
 import io.tv2026.android.ui.common.compactHeight
@@ -160,7 +167,11 @@ private enum class Tab(val route: String, val label: String, val icon: ImageVect
     MOVIES("movies", "Films", Icons.Default.Movie),
     SERIES("series", "Séries", Icons.Default.VideoLibrary),
     LIVE("live", "Direct", Icons.Default.LiveTv),
+    GUIDE("guide", "Guide TV", Icons.Default.DateRange),
     MINE("mine", "Mes titres", Icons.Default.Bookmarks),
+    LIBRARY("library", "Bibliothèque", Icons.Default.Download),
+    LIST("list", "Ma liste", Icons.Default.StarBorder),
+    SEARCH("search", "Recherche", Icons.Default.Search),
     SETTINGS("settings", "Réglages", Icons.Default.Settings),
 }
 
@@ -168,12 +179,16 @@ private enum class Tab(val route: String, val label: String, val icon: ImageVect
 @Composable
 private fun AppRoot(openRequest: MutableState<String?>) {
     val nav = rememberNavController()
+    val uiMode by appContainer().settings.uiMode.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val tv = remember(uiMode) { useTvLayout(uiMode, context) }
+    val tabs = if (tv) TV_TABS else PHONE_TABS
     val open by openRequest
     var mineSection by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(MineSection.STARTED) }
     LaunchedEffect(open) {
         if (open == MainActivity.OPEN_DOWNLOADS) {
             mineSection = MineSection.DOWNLOADS
-            nav.navigate(Tab.MINE.route) { launchSingleTop = true }
+            nav.navigate((if (tv) Tab.LIBRARY else Tab.MINE).route) { launchSingleTop = true }
             openRequest.value = null
         }
     }
@@ -181,13 +196,10 @@ private fun AppRoot(openRequest: MutableState<String?>) {
     val start = remember0(if (creds.configured) Tab.HOME.route else Tab.SETTINGS.route)
     val backStack by nav.currentBackStackEntryAsState()
     val dest = backStack?.destination
-    val onTab = Tab.entries.any { t -> dest?.hierarchy?.any { it.route == t.route } == true }
+    val onTab = tabs.any { t -> dest?.hierarchy?.any { it.route == t.route } == true }
 
-    val uiMode by appContainer().settings.uiMode.collectAsStateWithLifecycle()
-    val context = LocalContext.current
-    val tv = remember(uiMode) { useTvLayout(uiMode, context) }
     fun isCurrent(tab: Tab) = dest?.hierarchy?.any { it.route == tab.route } == true
-    val currentTab = Tab.entries.firstOrNull { isCurrent(it) }
+    val currentTab = tabs.firstOrNull { isCurrent(it) }
     // TV: after a tab change, the focus goes into the new page, at its top (the
     // menu item if the page has nothing to focus). Coming back from a detail page
     // keeps the focus where Compose restores it (the poster).
@@ -273,9 +285,14 @@ private fun AppRoot(openRequest: MutableState<String?>) {
                     onOpenSeries = { id -> openDetail(Tab.MINE, "show/$id") },
                 )
             } }
-            composable(SEARCH) {
-                SearchScreen({ nav.popBackStack() }, onOpenMovie = { id -> nav.navigate("movie/$id") }, onOpenSeries = { id -> nav.navigate("show/$id") })
-            }
+            composable(Tab.SEARCH.route) { Page(Tab.SEARCH) {
+                SearchScreen({ nav.popBackStack() }, onOpenMovie = { id -> openDetail(Tab.SEARCH, "movie/$id") }, onOpenSeries = { id -> openDetail(Tab.SEARCH, "show/$id") })
+            } }
+            composable(Tab.GUIDE.route) { Page(Tab.GUIDE) { LiveScreen(guide = true) } }
+            composable(Tab.LIBRARY.route) { Page(Tab.LIBRARY) { TvLibraryScreen() } }
+            composable(Tab.LIST.route) { Page(Tab.LIST) {
+                TvMyListScreen(onOpenMovie = { id -> openDetail(Tab.LIST, "movie/$id") }, onOpenSeries = { id -> openDetail(Tab.LIST, "show/$id") })
+            } }
             composable(Tab.SETTINGS.route) { Page(Tab.SETTINGS) { SettingsScreen() } }
             composable("movie/{id}", listOf(navArgument("id") { type = NavType.LongType })) {
                 MovieDetailScreen(
@@ -317,7 +334,7 @@ private fun AppRoot(openRequest: MutableState<String?>) {
         if (tv) {
             // TV: side menu, and margins so the TV's overscan doesn't crop anything.
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                Row(
+                androidx.compose.foundation.layout.Box(
                     Modifier.fillMaxSize()
                         .onPreviewKeyEvent {
                             val e = it.nativeKeyEvent
@@ -328,39 +345,19 @@ private fun AppRoot(openRequest: MutableState<String?>) {
                             ) return@onPreviewKeyEvent true
                             if (e.action == android.view.KeyEvent.ACTION_DOWN) keys[0]++
                             false
-                        }
-                        .padding(horizontal = 32.dp, vertical = 18.dp),
+                        },
                 ) {
-                    if (onTab) {
-                        NavigationRail(
-                            containerColor = MaterialTheme.colorScheme.background,
-                            // The menu is left only towards the page.
-                            modifier = Modifier.focusProperties {
-                                exit = { if (it == FocusDirection.Up || it == FocusDirection.Down || it == FocusDirection.Left) FocusRequester.Cancel else FocusRequester.Default }
-                                // Coming from the page, land on the current tab.
-                                enter = { currentTab?.let(tabFocus::getValue) ?: FocusRequester.Default }
-                            }.focusGroup(),
-                        ) {
-                            Image(painterResource(io.tv2026.android.R.drawable.zapp_logo), "Zapp", Modifier.size(36.dp))
-                            Spacer(Modifier.weight(1f))
-                            Tab.entries.forEach { tab ->
-                                NavigationRailItem(
-                                    selected = isCurrent(tab),
-                                    onClick = { if (tab == currentTab) enterCurrent++ else goTo(tab) },
-                                    icon = { Icon(tab.icon, null) },
-                                    label = { Text(tab.label, maxLines = 1, softWrap = false) },
-                                    modifier = Modifier.focusRequester(tabFocus.getValue(tab))
-                                        .onFocusChanged { if (it.isFocused) railFocused = tab else if (railFocused == tab) railFocused = null }
-                                        .tvFocus(RoundedCornerShape(16.dp), inside = true),
-                                )
-                            }
-                            Spacer(Modifier.weight(1f))
-                        }
-                    }
                     // From the page, only "left" goes to the menu (not the ends of a list).
                     var pageHasFocus by remember { mutableStateOf(false) }
                     host(
-                        Modifier.weight(1f).fillMaxHeight()
+                        // Accueil goes to the edges of the screen (its artwork) and keeps its own margins.
+                        Modifier.fillMaxSize().padding(
+                            when {
+                                !onTab -> PaddingValues(horizontal = 32.dp, vertical = 18.dp)
+                                currentTab == Tab.HOME -> PaddingValues(start = TV_CONTENT_START)
+                                else -> PaddingValues(start = TV_CONTENT_START, end = 32.dp, top = 18.dp, bottom = 18.dp)
+                            },
+                        )
                             .onFocusChanged { pageHasFocus = it.hasFocus }
                             .focusProperties {
                                 // Block only the arrows: programmatic moves (Back → menu) must still get out.
@@ -377,6 +374,30 @@ private fun AppRoot(openRequest: MutableState<String?>) {
                                 }
                             }.focusGroup(),
                     )
+                    // After the page: drawn over it when it opens.
+                    if (onTab) TvRail(
+                        // The menu is left only towards the page.
+                        Modifier.focusProperties {
+                            exit = {
+                                when (it) {
+                                    FocusDirection.Up, FocusDirection.Down, FocusDirection.Left -> FocusRequester.Cancel
+                                    // Open, the menu covers the page's first elements: named, not searched for.
+                                    FocusDirection.Right -> currentTab?.let { t -> pageFocus.getValue(t).target() } ?: FocusRequester.Cancel
+                                    else -> FocusRequester.Default
+                                }
+                            }
+                            // Coming from the page, land on the current tab.
+                            enter = { currentTab?.let(tabFocus::getValue) ?: FocusRequester.Default }
+                        }.focusGroup(),
+                    ) { opened ->
+                        tabs.forEach { tab ->
+                            TvRailItem(
+                                tab.icon, tab.label, isCurrent(tab), opened,
+                                Modifier.focusRequester(tabFocus.getValue(tab))
+                                    .onFocusChanged { if (it.isFocused) railFocused = tab else if (railFocused == tab) railFocused = null },
+                            ) { if (tab == currentTab) enterCurrent++ else goTo(tab) }
+                        }
+                    }
                     // Back from anywhere in a tab's page (deep in a long grid…) jumps to the
                     // menu; from the menu, Back behaves as usual. Declared after the NavHost so
                     // it takes precedence over its own back handling.
@@ -397,7 +418,7 @@ private fun AppRoot(openRequest: MutableState<String?>) {
                             Modifier.fillMaxHeight().verticalScroll(androidx.compose.foundation.rememberScrollState()),
                             verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
                         ) {
-                            Tab.entries.forEach { tab ->
+                            tabs.forEach { tab ->
                                 NavigationRailItem(
                                     selected = isCurrent(tab),
                                     onClick = { if (tab == currentTab) enterCurrent++ else goTo(tab) },
@@ -425,17 +446,19 @@ private fun AppRoot(openRequest: MutableState<String?>) {
             ) { padding ->
                 Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
                     host(Modifier.weight(1f))
-                    if (currentTab == Tab.HOME || currentTab == Tab.MINE) SearchDock { nav.navigate(SEARCH) { launchSingleTop = true } }
+                    if (currentTab == Tab.HOME || currentTab == Tab.MINE) SearchDock { nav.navigate(Tab.SEARCH.route) { launchSingleTop = true } }
                 }
             }
         }
     }
 }
 
-private const val SEARCH = "search"
-
 /** Phone: the sections of the top bar (Réglages is behind its button). */
-private val SECTIONS = Tab.entries - Tab.SETTINGS
+private val SECTIONS = listOf(Tab.HOME, Tab.MOVIES, Tab.SERIES, Tab.LIVE, Tab.MINE)
+private val PHONE_TABS = SECTIONS + Tab.SETTINGS
+
+/** TV: the menu of the Samsung / LG app, in its order. */
+private val TV_TABS = Tab.entries - Tab.MINE
 
 /** The start destination is decided once, on first composition. */
 @Composable

@@ -1,5 +1,13 @@
 package io.tv2026.android.ui.search
 
+import androidx.compose.material.icons.filled.Search
+import io.tv2026.android.ui.common.LocalTvMode
+import io.tv2026.android.ui.common.TvKeepFocusedVisible
+import io.tv2026.android.ui.common.TvTitle
+import io.tv2026.android.ui.common.rememberTvField
+import io.tv2026.android.ui.common.tvFocus
+import io.tv2026.android.ui.common.tvKeyboard
+import io.tv2026.android.ui.common.tvTextField
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -101,7 +109,7 @@ class SearchViewModel(repo: CatalogRepository) : ViewModel() {
     val channels = results { s -> repo.livePager(LiveList(search = s)) }
 }
 
-/** Phone: films, series and channels at once, the field just above the keyboard. */
+/** Films, series and channels at once. Phone: the field just above the keyboard; TV: at the top. */
 @Composable
 fun SearchScreen(onBack: () -> Unit, onOpenMovie: (Long) -> Unit, onOpenSeries: (Long) -> Unit) {
     val container = appContainer()
@@ -115,16 +123,28 @@ fun SearchScreen(onBack: () -> Unit, onOpenMovie: (Long) -> Unit, onOpenSeries: 
     val field = remember { FocusRequester() }
     // The keyboard opens with the page, not when coming back from a result.
     var arrived by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(Unit) { if (!arrived) { arrived = true; runCatching { field.requestFocus() } } }
+    val tv = LocalTvMode.current
+    LaunchedEffect(Unit) { if (!tv && !arrived) { arrived = true; runCatching { field.requestFocus() } } }
 
     Column(Modifier.fillMaxSize()) {
+        if (tv) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            val edit = rememberTvField()
+            TvTitle("Recherche")
+            OutlinedTextField(
+                query, { vm.query.value = it }, Modifier.weight(1f).focusRequester(field).tvTextField(edit), readOnly = edit.readOnly,
+                singleLine = true, shape = Pill, colors = searchFieldColors(), keyboardOptions = tvKeyboard(),
+                placeholder = { Text("Film, série, chaîne…", maxLines = 1) }, leadingIcon = { Icon(Icons.Default.Search, null) },
+            )
+            if (query.isNotEmpty()) IconButton({ runCatching { field.requestFocus() }; vm.query.value = "" }, Modifier.tvFocus(Pill, 1.1f)) { Icon(Icons.Default.Clear, "Effacer") }
+            VoiceSearchButton("Que cherchez-vous ?") { vm.query.value = it }
+        }
         Box(Modifier.weight(1f)) {
             val all = listOf(movies, series, channels)
             when {
                 query.isBlank() -> CenteredMessage("Cherchez un film, une série ou une chaîne.")
                 all.all { it.itemCount == 0 } ->
                     if (all.all { it.loadState.refresh is LoadState.NotLoading }) CenteredMessage("Aucun résultat pour « ${query.trim()} ».")
-                else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                else -> TvKeepFocusedVisible(before = 52.dp) { LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     posters("Films", movies, onOpenMovie)
                     posters("Séries", series, onOpenSeries)
                     if (channels.itemCount > 0) {
@@ -133,10 +153,10 @@ fun SearchScreen(onBack: () -> Unit, onOpenMovie: (Long) -> Unit, onOpenSeries: 
                             channels[i]?.let { ch -> Channel(ch) { PlayerActivity.start(context, livePlayRequest(ch)) } }
                         }
                     }
-                }
+                } }
             }
         }
-        Dock {
+        if (!tv) Dock {
             IconButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Retour") }
             OutlinedTextField(
                 query, { vm.query.value = it }, Modifier.weight(1f).focusRequester(field),
@@ -163,9 +183,9 @@ private fun androidx.compose.foundation.lazy.LazyListScope.posters(title: String
     item(key = title) {
         Column {
             Title(title)
-            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp, vertical = if (LocalTvMode.current) 12.dp else 0.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 items(list.itemCount, key = list.itemKey { it.id }) { i ->
-                    Box(Modifier.width(112.dp)) { list[i]?.let { p -> PosterCard(p) { onOpen(p.id) } } }
+                    Box(Modifier.width(112.dp)) { list[i]?.let { p -> PosterCard(p, focusKey = "$title:${p.id}") { onOpen(p.id) } } }
                 }
             }
         }
@@ -175,7 +195,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.posters(title: String
 @Composable
 private fun Channel(ch: LiveStreamEntity, onWatch: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onWatch).heightIn(min = 60.dp).padding(horizontal = 16.dp, vertical = 6.dp),
+        Modifier.fillMaxWidth().tvFocus(zoom = 1f).clickable(onClick = onWatch).heightIn(min = 60.dp).padding(horizontal = 16.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Box(Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {

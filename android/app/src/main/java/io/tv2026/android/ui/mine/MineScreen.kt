@@ -1,5 +1,6 @@
 package io.tv2026.android.ui.mine
 
+import io.tv2026.android.ui.common.TvTitle
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -62,6 +63,19 @@ fun MineScreen(section: MineSection, onSection: (MineSection) -> Unit, onOpenMov
             }
         }
     }
+}
+
+/** TV: "Ma liste" and "Bibliothèque" (the downloads) have their own entry in the menu. */
+@Composable
+fun TvMyListScreen(onOpenMovie: (Long) -> Unit, onOpenSeries: (Long) -> Unit) = Column(Modifier.fillMaxSize()) {
+    TvTitle("Ma liste", Modifier.padding(vertical = 12.dp))
+    MyListGrid(onOpenMovie, onOpenSeries)
+}
+
+@Composable
+fun TvLibraryScreen() = Column(Modifier.fillMaxSize()) {
+    TvTitle("Bibliothèque", Modifier.padding(vertical = 12.dp))
+    DownloadsScreen()
 }
 
 @Composable

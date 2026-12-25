@@ -1,5 +1,6 @@
 package io.tv2026.android.ui.catalog
 
+import io.tv2026.android.ui.common.TvTitle
 import io.tv2026.android.ui.common.Pill
 import io.tv2026.android.ui.common.searchFieldColors
 import io.tv2026.android.ui.theme.ZappColors
@@ -189,6 +190,7 @@ fun CatalogScreen(kind: CatalogKind, onOpenActor: (ActorRef) -> Unit, onOpen: (L
         val searchRow: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
             val searchField = rememberTvField()
             val tv = LocalTvMode.current
+            if (tv) TvTitle(if (kind == CatalogKind.VOD) "Films" else "Séries")
             val searchActions: @Composable () -> Unit = {
                 if (search.isNotEmpty()) IconButton(onClick = { vm.search.value = "" }, modifier = Modifier.tvFocus(androidx.compose.foundation.shape.RoundedCornerShape(50), 1.1f)) { Icon(Icons.Default.Clear, "Effacer") }
                 VoiceSearchButton(if (kind == CatalogKind.VOD) "Quel film ?" else "Quelle série ?") { vm.search.value = it }
