@@ -245,9 +245,23 @@ private fun AppRoot(openRequest: MutableState<String?>) {
     }
     /** Detail page opened from a tab: coming back, the focus returns to the card. */
     fun openDetail(tab: Tab, route: String) { pageFocus.getValue(tab).arm(); nav.navigate(route) }
+    // TV: each page has its own margins (overscan, closed menu). On the NavHost they changed
+    // before the page did: the page being left jumped sideways for a moment.
+    @Composable
+    fun Margins(margins: PaddingValues, content: @Composable () -> Unit) =
+        if (tv) androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().padding(margins)) { content() } else content()
     @Composable
     fun Page(tab: Tab, content: @Composable () -> Unit) =
-        CompositionLocalProvider(LocalPageFocus provides pageFocus.getValue(tab), content = content)
+        CompositionLocalProvider(LocalPageFocus provides pageFocus.getValue(tab)) {
+            // Accueil goes to the edges of the screen (its artwork) and keeps its own margins.
+            Margins(
+                if (tab == Tab.HOME) PaddingValues(start = TV_CONTENT_START)
+                else PaddingValues(start = TV_CONTENT_START, end = 32.dp, top = 18.dp, bottom = 18.dp),
+                content,
+            )
+        }
+    @Composable
+    fun Detail(content: @Composable () -> Unit) = Margins(PaddingValues(horizontal = 32.dp, vertical = 18.dp), content)
     val host: @Composable (Modifier) -> Unit = { m ->
         // No fade between screens: the side menu (or bottom bar) appears and disappears at once
         // when a detail page opens or closes, so a fade made the menu change before the page did.
@@ -295,16 +309,16 @@ private fun AppRoot(openRequest: MutableState<String?>) {
             } }
             composable(Tab.SETTINGS.route) { Page(Tab.SETTINGS) { SettingsScreen() } }
             composable("movie/{id}", listOf(navArgument("id") { type = NavType.LongType })) {
-                MovieDetailScreen(
+                Detail { MovieDetailScreen(
                     it.arguments!!.getLong("id"), { nav.popBackStack() }, { a -> nav.navigate(a.route()) },
                     onOpenTitle = { kind, id -> nav.navigate(if (kind == CatalogKind.VOD) "movie/$id" else "show/$id") },
-                )
+                ) }
             }
             composable("show/{id}", listOf(navArgument("id") { type = NavType.LongType })) {
-                SeriesDetailScreen(
+                Detail { SeriesDetailScreen(
                     it.arguments!!.getLong("id"), { nav.popBackStack() }, { a -> nav.navigate(a.route()) },
                     onOpenTitle = { kind, id -> nav.navigate(if (kind == CatalogKind.VOD) "movie/$id" else "show/$id") },
-                )
+                ) }
             }
             composable(
                 io.tv2026.android.ui.catalog.ActorRef.ROUTE,
@@ -320,17 +334,17 @@ private fun AppRoot(openRequest: MutableState<String?>) {
                     args.getLong("id").takeIf { id -> id > 0 }, args.getString("name").orEmpty(),
                     args.getString("photo")?.takeIf { p -> p.isNotEmpty() }, args.getBoolean("series"),
                 )
-                io.tv2026.android.ui.catalog.ActorScreen(
+                Detail { io.tv2026.android.ui.catalog.ActorScreen(
                     ref, onBack = { nav.popBackStack() },
                     onOpenMovie = { id -> nav.navigate("movie/$id") },
                     onOpenSeries = { id -> nav.navigate("show/$id") },
-                )
+                ) }
             }
         }
     }
 
     val view = androidx.compose.ui.platform.LocalView.current
-    CompositionLocalProvider(LocalTvMode provides tv) {
+    io.tv2026.android.ui.common.ProvideTvMode(tv) {
         if (tv) {
             // TV: side menu, and margins so the TV's overscan doesn't crop anything.
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -350,14 +364,7 @@ private fun AppRoot(openRequest: MutableState<String?>) {
                     // From the page, only "left" goes to the menu (not the ends of a list).
                     var pageHasFocus by remember { mutableStateOf(false) }
                     host(
-                        // Accueil goes to the edges of the screen (its artwork) and keeps its own margins.
-                        Modifier.fillMaxSize().padding(
-                            when {
-                                !onTab -> PaddingValues(horizontal = 32.dp, vertical = 18.dp)
-                                currentTab == Tab.HOME -> PaddingValues(start = TV_CONTENT_START)
-                                else -> PaddingValues(start = TV_CONTENT_START, end = 32.dp, top = 18.dp, bottom = 18.dp)
-                            },
-                        )
+                        Modifier.fillMaxSize()
                             .onFocusChanged { pageHasFocus = it.hasFocus }
                             .focusProperties {
                                 // Block only the arrows: programmatic moves (Back → menu) must still get out.
