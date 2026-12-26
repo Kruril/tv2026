@@ -1,5 +1,10 @@
 package io.tv2026.android.ui
 
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Download
@@ -383,8 +388,15 @@ private fun AppRoot(openRequest: MutableState<String?>) {
                     )
                     // After the page: drawn over it when it opens.
                     if (onTab) TvRail(
+                        // "Right" goes into the page. By key, not by focus search: the page also lies
+                        // under the menu, so the search doesn't see it as being on the right.
+                        Modifier.onKeyEvent { e ->
+                            val target = currentTab?.let { pageFocus.getValue(it).target() }
+                            if (e.key != Key.DirectionRight || e.type != KeyEventType.KeyDown || target == null) false
+                            else { runCatching { target.requestFocus() }; true }
+                        }
                         // The menu is left only towards the page.
-                        Modifier.focusProperties {
+                        .focusProperties {
                             exit = {
                                 when (it) {
                                     FocusDirection.Up, FocusDirection.Down, FocusDirection.Left -> FocusRequester.Cancel

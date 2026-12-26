@@ -1,5 +1,6 @@
 package io.tv2026.android.ui.player
 
+import io.tv2026.android.core.player.TrackNotes
 import io.tv2026.android.ui.common.ZappProgress
 import io.tv2026.android.ui.theme.ZappColors
 import androidx.compose.material.icons.filled.History
@@ -242,9 +243,9 @@ fun PlayerScreen(
     }
 
     when (dialog) {
-        TrackDialog.AUDIO -> TrackPicker("Piste audio", ui.engine.audioTracks, ui.engine.audioTrack, allowOff = false,
+        TrackDialog.AUDIO -> TrackPicker("Piste audio", ui.engine.audioTracks, ui.engine.audioTrack, allowOff = false, note = TrackNotes.audio(ui.engine),
             onPick = { controller.chooseAudio(it); dialog = null }, onDismiss = { dialog = null })
-        TrackDialog.SUBTITLES -> TrackPicker("Sous-titres", ui.engine.subtitleTracks, ui.engine.subtitleTrack, allowOff = true,
+        TrackDialog.SUBTITLES -> TrackPicker("Sous-titres", ui.engine.subtitleTracks, ui.engine.subtitleTrack, allowOff = ui.engine.subtitleTracks.isNotEmpty(), note = TrackNotes.subtitles(ui.engine),
             onPick = { controller.chooseSubtitle(it); dialog = null }, onDismiss = { dialog = null })
         TrackDialog.FORMAT -> TrackPicker("Format de l'image", VideoScale.entries.map { Track(it.ordinal, it.label) },
             ui.engine.scale.ordinal, allowOff = false,
@@ -414,7 +415,8 @@ private fun Controls(
             if (canSeek) SeekBar(e.positionMs, e.durationMs, onSeek = { controller.seekTo(it); onInteract() }, onDrag = onInteract)
             // Scrolls when the screen is too narrow (portrait).
             Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                // Room for the focus outline of the first and last buttons.
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
                 horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -424,8 +426,8 @@ private fun Controls(
                     if (zap.favorite) Icons.Default.Star else Icons.Default.StarBorder,
                     if (zap.favorite) "Retirer des favoris" else "Favori",
                 ) { zap.toggleFavorite(); onInteract() }
-                TextIconButton(Icons.Default.Audiotrack, "Audio", enabled = e.audioTracks.size > 1) { onTracks(TrackDialog.AUDIO) }
-                TextIconButton(Icons.Default.Subtitles, "Sous-titres", enabled = e.subtitleTracks.isNotEmpty()) { onTracks(TrackDialog.SUBTITLES) }
+                TextIconButton(Icons.Default.Audiotrack, "Audio") { onTracks(TrackDialog.AUDIO) }
+                TextIconButton(Icons.Default.Subtitles, "Sous-titres") { onTracks(TrackDialog.SUBTITLES) }
                 TextIconButton(Icons.Default.GraphicEq, if (avOffsetMs == 0L) "Synchro" else "Synchro ${if (avOffsetMs > 0) "+" else ""}$avOffsetMs ms") { onTracks(TrackDialog.SYNC) }
                 TextIconButton(Icons.Default.AspectRatio, e.scale.label) { onTracks(TrackDialog.FORMAT) }
                 TextIconButton(Icons.Default.SmartDisplay, engineKind.label) { onTracks(TrackDialog.ENGINE) }
@@ -514,6 +516,8 @@ private fun TrackPicker(
     tracks: List<Track>,
     selected: Int,
     allowOff: Boolean,
+    /** Why there is nothing (more) to choose. */
+    note: String? = null,
     onPick: (Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -531,16 +535,19 @@ private fun TrackPicker(
             val start = options.indexOfFirst { it.id == selected }.coerceAtLeast(1) - 1
             // Only on opening: scrolled away and back, the current line must not take the focus again.
             var arriving by remember { mutableStateOf(true) }
-            androidx.compose.foundation.lazy.LazyColumn(state = androidx.compose.foundation.lazy.rememberLazyListState(start)) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (options.isNotEmpty()) androidx.compose.foundation.lazy.LazyColumn(Modifier.weight(1f, fill = false), state = androidx.compose.foundation.lazy.rememberLazyListState(start)) {
                 items(options.size) { i -> val t = options[i]
                     Row(
-                        Modifier.fillMaxWidth().tvInitialFocus(t.id == selected && arriving) { arriving = false }.tvFocus(zoom = 1f).selectable(t.id == selected) { onPick(t.id) }.padding(vertical = 4.dp),
+                        Modifier.fillMaxWidth().tvInitialFocus(t.id == selected && arriving) { arriving = false }.tvFocus(zoom = 1f, inside = true).selectable(t.id == selected) { onPick(t.id) }.padding(horizontal = 8.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         RadioButton(t.id == selected, onClick = null) // the row handles the click: one focus stop per line
-                        Text(t.name)
+                        Text(t.name, Modifier.padding(start = 8.dp))
                     }
                 }
+            }
+            note?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
             }
         },
     )

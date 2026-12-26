@@ -1,5 +1,6 @@
 package io.tv2026.android.ui.common
 
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.focus.focusProperties
@@ -219,6 +220,8 @@ fun Modifier.tvFocus(
                 translate(-grow, -grow) { drawOutline(outline, color, style = Stroke(stroke)) }
             },
         )
+        // The highlight behind the element follows the outline's corners.
+        .then(if (inside && LocalTvMode.current) Modifier.clip(shape) else Modifier)
 }
 
 /** On TV the keyboard must not pop up just because the focus passes over a field. */

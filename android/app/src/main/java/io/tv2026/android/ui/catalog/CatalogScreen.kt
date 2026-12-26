@@ -387,7 +387,7 @@ private fun FilterButton(
                 if (!searching) item {
                     // A switch, not a choice: it stays on whatever else is picked, and the list stays open.
                     Row(
-                        Modifier.fillMaxWidth().tvFocus(zoom = 1f).clickable { onFrenchOnly(!frenchOnly) }.padding(vertical = 6.dp),
+                        Modifier.fillMaxWidth().tvFocus(zoom = 1f, inside = true).clickable { onFrenchOnly(!frenchOnly) }.padding(horizontal = 8.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
@@ -413,9 +413,9 @@ private fun FilterButton(
                         is FilterLine.Choice -> {
                             val isCurrent = line.filter == current
                             Row(
-                                Modifier.fillMaxWidth().tvInitialFocus(isCurrent && arriving) { arriving = false }.tvFocus(zoom = 1f)
+                                Modifier.fillMaxWidth().tvInitialFocus(isCurrent && arriving) { arriving = false }.tvFocus(zoom = 1f, inside = true)
                                     .clickable { open = false; onSelect(line.filter) }
-                                    .padding(vertical = 10.dp),
+                                    .padding(horizontal = 8.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {

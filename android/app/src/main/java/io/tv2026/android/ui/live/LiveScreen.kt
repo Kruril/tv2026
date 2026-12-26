@@ -449,7 +449,7 @@ private fun ChannelRow(
     val button = if (tv) Modifier else Modifier.size(40.dp)
     Row(
         Modifier.fillMaxWidth().focusRequester(rowFocus).focusProperties { right = firstButton }
-            .tvFocus(zoom = 1f, selfOnly = true).clickable(onClick = onWatch)
+            .tvFocus(zoom = 1f, inside = true, selfOnly = true).clickable(onClick = onWatch)
             .padding(horizontal = if (tv) 12.dp else 8.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (tv) 12.dp else 4.dp),
     ) {
@@ -591,7 +591,7 @@ private fun LiveFilterButton(
 @Composable
 private fun FilterChoice(name: String, isCurrent: Boolean, arriving: Boolean, arrived: () -> Unit, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().tvInitialFocus(isCurrent && arriving, arrived).tvFocus(zoom = 1f).clickable(onClick = onClick).padding(vertical = 10.dp),
+        Modifier.fillMaxWidth().tvInitialFocus(isCurrent && arriving, arrived).tvFocus(zoom = 1f, inside = true).clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Box(Modifier.width(24.dp)) { if (isCurrent) Icon(Icons.Default.Check, "Choix actuel", tint = MaterialTheme.colorScheme.primary) }

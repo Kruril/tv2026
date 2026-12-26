@@ -551,7 +551,7 @@ private fun DayListContent(programmes: List<EpgProgrammeEntity>, now: Long, remi
                     val time = GuideLayout.phase(p.start, p.stop, now)
                     Row(
                         Modifier.fillMaxWidth().then(if (i == current) Modifier.focusRequester(focus) else Modifier)
-                            .tvFocus(zoom = 1f).clickable { onPick(p) }.padding(horizontal = 16.dp, vertical = 10.dp),
+                            .tvFocus(zoom = 1f, inside = true).clickable { onPick(p) }.padding(horizontal = 16.dp, vertical = 10.dp),
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
                         Text(
@@ -588,7 +588,7 @@ fun ProgrammeRow(ch: LiveStreamEntity, p: EpgProgrammeEntity, now: Long, reminde
         else -> "Revoir"
     }
     Row(
-        Modifier.fillMaxWidth().tvFocus(zoom = 1f).clickable(onClick = onOpen).padding(horizontal = 12.dp, vertical = 8.dp),
+        Modifier.fillMaxWidth().tvFocus(zoom = 1f, inside = true).clickable(onClick = onOpen).padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Box(Modifier.size(48.dp).clip(RoundedCornerShape(6.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {

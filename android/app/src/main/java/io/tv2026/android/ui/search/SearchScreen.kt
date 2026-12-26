@@ -195,7 +195,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.posters(title: String
 @Composable
 private fun Channel(ch: LiveStreamEntity, onWatch: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().tvFocus(zoom = 1f).clickable(onClick = onWatch).heightIn(min = 60.dp).padding(horizontal = 16.dp, vertical = 6.dp),
+        Modifier.fillMaxWidth().tvFocus(zoom = 1f, inside = true).clickable(onClick = onWatch).heightIn(min = 60.dp).padding(horizontal = 16.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Box(Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
