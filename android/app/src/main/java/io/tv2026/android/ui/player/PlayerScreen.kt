@@ -70,6 +70,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
@@ -141,8 +142,26 @@ fun PlayerScreen(
         runCatching { if (controlsVisible) playFocus.requestFocus() else rootFocus.requestFocus() }
     }
 
+    // TV: a button that goes away with the focus ("Recommencer", "Réessayer"…) left the remote
+    // with nothing selected: the arrows did nothing and OK pressed the first button, "Fermer".
+    val tv = io.tv2026.android.ui.common.LocalTvMode.current
+    // The focus then falls back on the background (or nowhere), which is only right with the
+    // controls hidden.
+    var onBackground by remember { mutableStateOf(false) }
+    var hasFocus by remember { mutableStateOf(true) }
+    val astray = !hasFocus || (onBackground && controlsVisible)
+    LaunchedEffect(astray, controlsVisible, dialog, inPip) {
+        if (!tv || !astray || dialog != null || inPip) return@LaunchedEffect
+        // Until it holds: the controls may be appearing or going at the same moment.
+        while (true) {
+            androidx.compose.runtime.withFrameNanos { }
+            runCatching { if (controlsVisible) playFocus.requestFocus() else rootFocus.requestFocus() }
+        }
+    }
+
     Box(
         Modifier.fillMaxSize().background(Color.Black)
+            .onFocusChanged { hasFocus = it.hasFocus; onBackground = it.isFocused }
             .focusRequester(rootFocus).focusable()
             .onPreviewKeyEvent { e ->
                 if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
@@ -239,7 +258,8 @@ fun PlayerScreen(
             )
         }
 
-        ResumeChip(ui, controller)
+        // The button goes away: hand its focus over first.
+        ResumeChip(ui, controller) { poke(); runCatching { playFocus.requestFocus() } }
     }
 
     when (dialog) {
@@ -495,7 +515,7 @@ private fun TextIconButton(icon: androidx.compose.ui.graphics.vector.ImageVector
 }
 
 @Composable
-private fun ResumeChip(ui: PlaybackUi, controller: PlaybackController) {
+private fun ResumeChip(ui: PlaybackUi, controller: PlaybackController, onRestart: () -> Unit) {
     var visible by remember(ui.resumedFromMs) { mutableStateOf(ui.resumedFromMs > 0) }
     LaunchedEffect(ui.resumedFromMs) { if (ui.resumedFromMs > 0) { delay(8_000); visible = false } }
     if (!visible) return
@@ -505,7 +525,7 @@ private fun ResumeChip(ui: PlaybackUi, controller: PlaybackController) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text("Reprise à ${formatTime(ui.resumedFromMs)}", color = Color.White, style = MaterialTheme.typography.bodySmall)
-            TextButton(onClick = { controller.restart(); visible = false }, modifier = Modifier.tvFocus(androidx.compose.foundation.shape.RoundedCornerShape(50), 1.05f)) { Text("Recommencer") }
+            TextButton(onClick = { onRestart(); controller.restart(); visible = false }, modifier = Modifier.tvFocus(androidx.compose.foundation.shape.RoundedCornerShape(50), 1.05f)) { Text("Recommencer") }
         }
     }
 }
