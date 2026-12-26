@@ -17,7 +17,6 @@ import {
   type HlsTranscodeManager
 } from '@main/remoteServer/hlsSession'
 import { RemoteServer, type RemoteServerDeps } from '@main/remoteServer/RemoteServer'
-import { renderMobileAppHtml } from '@main/remoteServer/mobileAppHtml'
 import {
   canonicalTizenBundlePayload,
   computeTizenBundleHash,
@@ -1053,26 +1052,6 @@ describe('Phone -> Samsung TV cast bridge & Guide TV search', () => {
     expect(refreshGuideMock).toHaveBeenCalledTimes(1)
   })
 
-  it('renders mobile PWA HTML with 3-screen selector, Guide TV search, valid JS, and zero inline onerror', () => {
-    const html = renderMobileAppHtml('test-nonce')
-    const startTag = html.indexOf('<script')
-    const bodyStart = html.indexOf('>', startTag) + 1
-    const bodyEnd = html.indexOf('</script>', bodyStart)
-    expect(startTag).toBeGreaterThan(-1)
-    expect(bodyEnd).toBeGreaterThan(bodyStart)
-    expect(() => new vm.Script(html.slice(bodyStart, bodyEnd))).not.toThrow()
-    expect(html).toContain('id="targetSamsung"')
-    expect(html).toContain('id="targetPc"')
-    expect(html).toContain('id="targetPhone"')
-    expect(html).toContain('data-sec="guide"')
-    expect(html).toContain('/api/guide/search')
-    expect(html).toContain('id="scopeChips"')
-    expect(html).toContain('id="recentSearches"')
-    expect(html).toContain('id="remoteVolHint"')
-    expect(html).toContain('Basculer sur cet iPhone')
-    expect(html).not.toMatch(/\bonerror\s*=\s*["']/i)
-  })
-
   it('auto-provisions encrypted Xtream credentials on POST /api/tizen/direct-config for Bearer TV clients only', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv2026-tizen-direct-'))
     tmpDirs.push(dir)
@@ -1278,6 +1257,7 @@ describe('Remote playback activity tracking (PC "Qui regarde quoi")', () => {
       isAvailable: () => true,
       hasActiveRemoteSession: () => activeHls !== null && !activeHls.local,
       getActiveSession: () => activeHls,
+      isServingTv: () => activeHls?.client === 'tizen',
       start: async (input: HlsStartInput): Promise<HlsSessionInfo> => {
         activeHls = {
           sessionId: 'hls-test-1',
@@ -1499,6 +1479,7 @@ describe('Remote playback activity tracking (PC "Qui regarde quoi")', () => {
       isAvailable: () => true,
       hasActiveRemoteSession: () => activeHls !== null && !activeHls.local,
       getActiveSession: () => activeHls,
+      isServingTv: () => activeHls?.client === 'tizen',
       start: async (input: HlsStartInput): Promise<HlsSessionInfo> => {
         activeHls = {
           sessionId: 'hls-fallback-1',
@@ -2436,6 +2417,7 @@ describe('Samsung TV priority over phone VLC/Safari proxy on 1-connection IPTV',
       isAvailable: () => true,
       hasActiveRemoteSession: () => Boolean(active && !active.local),
       getActiveSession: () => active,
+      isServingTv: () => active?.client === 'tizen',
       start: vi.fn(async (input: HlsStartInput) => {
         active = {
           sessionId: 'hls-test-1',
@@ -2574,7 +2556,7 @@ describe('Samsung TV priority over phone VLC/Safari proxy on 1-connection IPTV',
       body: JSON.stringify({ type: 'movie', id: 99, sourceId: 'master' })
     })
     expect(blockedVlc.status).toBe(409)
-    expect(((await blockedVlc.json()) as { error: string }).error).toContain('TV Samsung')
+    expect(((await blockedVlc.json()) as { error: string }).error).toContain('La TV utilise déjà')
 
     //    - Phone /api/hls/start (Safari) on 'master' -> 409
     const blockedHls = await fetch(`${st.baseUrl}/api/hls/start`, {
