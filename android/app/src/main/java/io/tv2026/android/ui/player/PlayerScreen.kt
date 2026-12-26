@@ -186,6 +186,11 @@ fun PlayerScreen(
                         }
                         else -> { poke(); true }
                     }
+                } else if (tv && (e.key == Key.Back || e.key == Key.Escape)) {
+                    // Handled here: Compose uses Back to move the focus from the button to the
+                    // background, which gives it back to a button at once (see [astray]).
+                    onClose()
+                    true
                 } else {
                     interaction++
                     false
