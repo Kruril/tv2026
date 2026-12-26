@@ -143,7 +143,10 @@ fun HomeScreen(onOpenMovie: (Long) -> Unit, onOpenSeries: (Long) -> Unit, onOpen
     ) {
         // The last title started, in one tap; "Ma liste" is in "Mes titres".
         if (hero != null) item(key = "hero") {
-            ResumeHero(hero, onOpen = { openContinue(context, hero, onOpenMovie, onOpenSeries) }) { PlayerActivity.start(context, hero.request()) }
+            ResumeHero(
+                hero, onOpen = { openContinue(context, hero, onOpenMovie, onOpenSeries) },
+                onRemove = { scope.launch { home.removeContinue(hero) } },
+            ) { PlayerActivity.start(context, hero.request()) }
         }
 
         if (tonight.isNotEmpty()) item(key = "tonight") { tonightRow() }
@@ -378,9 +381,13 @@ internal fun openContinue(context: android.content.Context, item: ContinueItem, 
     else -> PlayerActivity.start(context, item.request())
 }
 
-/** Phone, top of Accueil: the last title started. "Reprendre" plays, the rest opens its page. */
+/**
+ * Phone, top of Accueil: the last title started. "Reprendre" plays, the rest opens its page;
+ * ✕ on the poster removes it from "En cours", as on the cards of the row below (it is not in
+ * that row, so this is the only place it can be removed from).
+ */
 @Composable
-private fun ResumeHero(item: ContinueItem, onOpen: () -> Unit, onPlay: () -> Unit) {
+private fun ResumeHero(item: ContinueItem, onOpen: () -> Unit, onRemove: () -> Unit, onPlay: () -> Unit) {
     androidx.compose.material3.Surface(
         onClick = onOpen, shape = MaterialTheme.shapes.large, color = ZappColors.Raised,
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
@@ -388,6 +395,12 @@ private fun ResumeHero(item: ContinueItem, onOpen: () -> Unit, onPlay: () -> Uni
         androidx.compose.foundation.layout.Row(Modifier.padding(14.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.width(104.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
                 item.image?.let { AsyncImage(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+                IconButton(onClick = onRemove, modifier = Modifier.align(Alignment.TopEnd).size(36.dp)) {
+                    Icon(
+                        Icons.Default.Close, "Retirer de la liste", tint = Color.White,
+                        modifier = Modifier.clip(RoundedCornerShape(50)).background(Color(0x99000000)).padding(3.dp).size(18.dp),
+                    )
+                }
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(item.title, style = MaterialTheme.typography.titleLarge, maxLines = 3, overflow = TextOverflow.Ellipsis)

@@ -305,7 +305,7 @@ private fun AppRoot(openRequest: MutableState<String?>) {
                 )
             } }
             composable(Tab.SEARCH.route) { Page(Tab.SEARCH) {
-                SearchScreen({ nav.popBackStack() }, onOpenMovie = { id -> openDetail(Tab.SEARCH, "movie/$id") }, onOpenSeries = { id -> openDetail(Tab.SEARCH, "show/$id") })
+                SearchScreen({ nav.popBackStack() }, onOpenActor = { a -> openDetail(Tab.SEARCH, a.route()) }, onOpenMovie = { id -> openDetail(Tab.SEARCH, "movie/$id") }, onOpenSeries = { id -> openDetail(Tab.SEARCH, "show/$id") })
             } }
             composable(Tab.GUIDE.route) { Page(Tab.GUIDE) { LiveScreen(guide = true) } }
             composable(Tab.LIBRARY.route) { Page(Tab.LIBRARY) { TvLibraryScreen() } }

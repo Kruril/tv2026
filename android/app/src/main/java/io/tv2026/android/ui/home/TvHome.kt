@@ -176,7 +176,10 @@ internal fun TvHomeScreen(
                                     scope.launch { container.home.removeContinue(item) }
                                 },
                                 removeFocus = removeFocus.getOrPut(key) { FocusRequester() }, focusKey = "c:$key",
-                                modifier = Modifier.width(190.dp), wide = true,
+                                // The provider's pictures are posters: shown whole, as in the other
+                                // rows, with "Retirer" under each (a wide card cut them, and left
+                                // only a long press to remove).
+                                modifier = Modifier.width(112.dp),
                             )
                         }
                     }
