@@ -1,5 +1,7 @@
 package io.tv2026.android.ui.search
 
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.mapLatest
 import androidx.compose.material.icons.filled.Search
 import io.tv2026.android.ui.common.LocalTvMode
 import io.tv2026.android.ui.common.TvKeepFocusedVisible
@@ -89,9 +91,13 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 
 @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
-class SearchViewModel(repo: CatalogRepository) : ViewModel() {
+class SearchViewModel(repo: CatalogRepository, cast: io.tv2026.android.core.data.CastRepository) : ViewModel() {
     val query = MutableStateFlow("")
     private val settled = query.map { it.trim() }.debounce(250)
+
+    /** Actors matching the search (TMDB), as in Films and Séries: their page lists their titles. */
+    val actors = query.debounce(500).mapLatest { cast.searchActors(it) }
+        .stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.WhileSubscribed(5000), emptyList())
 
     private fun <T : Any> results(pager: (String) -> Flow<PagingData<T>>): Flow<PagingData<T>> =
         settled.flatMapLatest { if (it.isEmpty()) flowOf(PagingData.empty()) else pager(it) }.cachedIn(viewModelScope)
@@ -111,10 +117,13 @@ class SearchViewModel(repo: CatalogRepository) : ViewModel() {
 
 /** Films, series and channels at once. Phone: the field just above the keyboard; TV: at the top. */
 @Composable
-fun SearchScreen(onBack: () -> Unit, onOpenMovie: (Long) -> Unit, onOpenSeries: (Long) -> Unit) {
+fun SearchScreen(
+    onBack: () -> Unit, onOpenActor: (io.tv2026.android.ui.catalog.ActorRef) -> Unit, onOpenMovie: (Long) -> Unit, onOpenSeries: (Long) -> Unit,
+) {
     val container = appContainer()
-    val vm: SearchViewModel = viewModel(factory = factory { SearchViewModel(container.catalog) })
+    val vm: SearchViewModel = viewModel(factory = factory { SearchViewModel(container.catalog, container.cast) })
     val query by vm.query.collectAsStateWithLifecycle()
+    val actors by vm.actors.collectAsStateWithLifecycle()
     val movies = vm.movies.collectAsLazyPagingItems()
     val series = vm.series.collectAsLazyPagingItems()
     val channels = vm.channels.collectAsLazyPagingItems()
@@ -142,9 +151,10 @@ fun SearchScreen(onBack: () -> Unit, onOpenMovie: (Long) -> Unit, onOpenSeries: 
             val all = listOf(movies, series, channels)
             when {
                 query.isBlank() -> CenteredMessage("Cherchez un film, une série ou une chaîne.")
-                all.all { it.itemCount == 0 } ->
+                all.all { it.itemCount == 0 } && actors.isEmpty() ->
                     if (all.all { it.loadState.refresh is LoadState.NotLoading }) CenteredMessage("Aucun résultat pour « ${query.trim()} ».")
                 else -> TvKeepFocusedVisible(before = 52.dp) { LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (actors.isNotEmpty()) item(key = "actors") { io.tv2026.android.ui.catalog.SearchActorsRow(actors, onOpenActor) }
                     posters("Films", movies, onOpenMovie)
                     posters("Séries", series, onOpenSeries)
                     if (channels.itemCount > 0) {
