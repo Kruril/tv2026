@@ -9,7 +9,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.selects.select
@@ -251,19 +250,28 @@ class DownloadManager(
         }
     }
 
-    /** The lock, or null when [kick] comes first (the queue changed: pick again). */
-    private suspend fun acquireOrKick(lock: ConnectionLock): LockToken? = coroutineScope {
-        val acquiring = async { lock.acquire(LockHolder.DOWNLOAD) }
-        val got = select<Boolean> {
-            acquiring.onAwait { true }
-            kick.onReceive { false }
+    /**
+     * The lock, or null when [kick] comes first (the queue changed: pick again). The token is
+     * noted as soon as it is granted: as the result of an `async`, it was lost when the kick
+     * came at that moment, and the connection stayed taken for good.
+     */
+    private suspend fun acquireOrKick(lock: ConnectionLock): LockToken? {
+        var granted: LockToken? = null
+        var kept = false
+        try {
+            val first = coroutineScope {
+                val acquiring = launch { granted = lock.acquire(LockHolder.DOWNLOAD) }
+                select<Boolean> {
+                    acquiring.onJoin { true }
+                    kick.onReceive { false }
+                }.also { acquiring.cancel() }
+            }
+            kept = first
+            return if (first) granted else null
+        } finally {
+            // Also when the worker itself is cancelled here.
+            if (!kept) granted?.let(lock::release)
         }
-        if (got) return@coroutineScope acquiring.await()
-        acquiring.cancel()
-        acquiring.join()
-        // Handed over at the same moment as the kick: give it back.
-        if (!acquiring.isCancelled) lock.release(acquiring.await())
-        null
     }
 
     private suspend fun pickNext(): DownloadEntity? {
