@@ -76,6 +76,27 @@ class DownloadManagerTest {
         assertEquals(a, mgr.enqueue(movie(1, "Dune"))) // same title: same item
     }
 
+    /** The queue changing just as the connection is granted: it stayed taken, by nobody, for good. */
+    @Test fun `an item added while another one starts never leaves the connection taken`() = runBlocking {
+        val http = OkHttpClient()
+        repeat(300) { round ->
+            val dao = MemDownloadDao(); val locks = ConnectionLocks()
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val mgr = DownloadManager(
+                dao = dao, locks = locks, downloader = BlockDownloader(http, blockBytes = 16_000),
+                urlFor = { error("no transfer needed here") }, root = { tmp.root }, networkAllowed = network, scope = scope,
+            )
+            mgr.start()
+            val ids = (1L..4L).map { mgr.enqueue(movie(it, "Film $it")) }
+            val done = kotlinx.coroutines.withTimeoutOrNull(3_000) {
+                while (ids.any { dao.get(it)!!.status == DownloadStatus.QUEUED }) delay(1)
+            }
+            val state = "round $round: lock=${locks.of(0).current()} running=${mgr.status.value.runningId} ${ids.map { dao.get(it)!!.status }}"
+            scope.cancel()
+            org.junit.Assert.assertNotNull(state, done)
+        }
+    }
+
     @Test fun `playback preempts and the download resumes where it stopped`() = runBlocking {
         srv.throttleBytesPer10ms = 2_000 // ~200 KB/s: about one second for the file
         val id = mgr.enqueue(movie())
