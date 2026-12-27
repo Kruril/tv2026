@@ -8,19 +8,20 @@ internal object TrackNotes {
             1 -> if (s.unreadableAudio == 0) "Cette vidéo n'a qu'une piste audio. Pour une autre langue, choisissez une autre version sur la fiche." else null
             else -> null
         },
-        unreadable(s.unreadableAudio),
+        unreadable(s.unreadableAudio, others = s.audioTracks.isNotEmpty()),
     ).joinToString("\n").ifEmpty { null }
 
     fun subtitles(s: EngineSnapshot): String? = listOfNotNull(
         if (s.subtitleTracks.isEmpty() && s.unreadableSubtitles == 0) {
             "Cette vidéo n'a pas de sous-titres à activer. Dans une version VOSTFR, ils sont souvent déjà dans l'image."
         } else null,
-        unreadable(s.unreadableSubtitles),
+        unreadable(s.unreadableSubtitles, others = s.subtitleTracks.isNotEmpty()),
     ).joinToString("\n").ifEmpty { null }
 
-    private fun unreadable(n: Int): String? = when (n) {
+    /** [others]: some tracks can be read, these come on top of them. */
+    private fun unreadable(n: Int, others: Boolean): String? = when (n) {
         0 -> null
-        1 -> "Une autre piste existe, mais ce lecteur ne sait pas la lire ici : essayez VLC."
-        else -> "$n autres pistes existent, mais ce lecteur ne sait pas les lire ici : essayez VLC."
+        1 -> "Une ${if (others) "autre " else ""}piste existe, mais ce lecteur ne sait pas la lire ici : essayez VLC."
+        else -> "$n ${if (others) "autres " else ""}pistes existent, mais ce lecteur ne sait pas les lire ici : essayez VLC."
     }
 }

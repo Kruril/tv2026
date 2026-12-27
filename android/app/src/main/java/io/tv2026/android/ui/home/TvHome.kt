@@ -69,6 +69,7 @@ import io.tv2026.android.ui.common.ZappProgress
 import io.tv2026.android.ui.common.appContainer
 import io.tv2026.android.ui.common.factory
 import io.tv2026.android.ui.common.tvFocus
+import io.tv2026.android.ui.common.tvReturnFocus
 import io.tv2026.android.ui.live.livePlayRequest
 import io.tv2026.android.ui.player.PlayerActivity
 import io.tv2026.android.ui.theme.ZappColors
@@ -97,12 +98,15 @@ class TvHomeViewModel(repo: CatalogRepository, frenchOnly: Flow<Boolean>) : View
 /** What the top of the page is about. */
 private class Hero(
     val key: String, val eyebrow: String, val title: String, val image: String?, val meta: List<String>, val rating: Double?,
-    val progress: Float, val action: String, val plot: suspend () -> String?, val onPlay: () -> Unit, val onInfo: () -> Unit,
+    val progress: Float, val action: String, val plot: suspend () -> String?, val onPlay: () -> Unit,
+    /** Null: the title has only its page (a series not started), opened by the first button. */
+    val onInfo: (() -> Unit)?,
 )
 
 /**
  * Accueil on TV, as in the Samsung / LG app: one title over its artwork (the last one started,
- * else one of the best rated), then rows.
+ * else one of the best rated, else a series), then rows. Without any of them (an account with
+ * only live channels), just the rows.
  */
 @Composable
 internal fun TvHomeScreen(
@@ -118,11 +122,14 @@ internal fun TvHomeScreen(
     val added by vm.added.collectAsStateWithLifecycle()
     val rated by vm.rated.collectAsStateWithLifecycle()
     val series by vm.series.collectAsStateWithLifecycle()
-    val recents by produceState(emptyList<LiveStreamEntity>()) {
+    val recents by produceState<List<LiveStreamEntity>?>(null) {
         value = runCatching { container.database.liveDao().recents().mapNotNull { container.catalog.live(it.streamId) } }.getOrDefault(emptyList())
     }
 
     val best = rated?.firstOrNull() ?: added?.firstOrNull()
+    val loaded = rated != null && added != null && series != null && recents != null
+    // Only once the films are known to be missing: the top must not change under the user.
+    val show = if (loaded && best == null) series?.firstOrNull() else null
     val hero = when {
         latest != null -> Hero(
             "${latest.kind}:${latest.id}", if (latest.upNext) "À suivre" else "Reprendre la lecture", latest.title, latest.image,
@@ -131,7 +138,7 @@ internal fun TvHomeScreen(
             plot = {
                 val series = latest.parentId
                 if (latest.kind == MediaKind.MOVIE) container.catalog.vodInfo(latest.id).plot
-                else series?.let { container.catalog.seriesInfo(it).plot }
+                else series?.let { container.catalog.seriesInfoCached(it).plot }
             },
             onPlay = { PlayerActivity.start(context, latest.request()) },
             onInfo = { openContinue(context, latest, onOpenMovie, onOpenSeries) },
@@ -143,22 +150,32 @@ internal fun TvHomeScreen(
             onPlay = { PlayerActivity.start(context, PlayRequest(PlayKind.MOVIE, best.streamId, best.containerExtension, best.name, image = best.streamIcon)) },
             onInfo = { onOpenMovie(best.streamId) },
         )
+        show != null -> Hero(
+            "show:${show.seriesId}", "Ajouté récemment",
+            show.displayName.ifEmpty { show.name }, show.cover, listOfNotNull(show.year?.toString()), show.rating, 0f, "Voir la série",
+            plot = { container.catalog.seriesInfoCached(show.seriesId).plot },
+            onPlay = { onOpenSeries(show.seriesId) }, onInfo = null,
+        )
         else -> null
     }
     if (hero == null) {
-        // Null: still reading, nothing to say yet.
-        if (rated != null && added != null) CenteredMessage("Rien à afficher pour l'instant.\nLancez « Tout mettre à jour » dans les Réglages.")
-        return
+        // Still reading: nothing to say yet.
+        if (!loaded) return
+        // No film nor series here: the other rows may still have something.
+        if (resume.isEmpty() && recents.isNullOrEmpty() && tonight == null && trendingFilms.isEmpty() && trendingSeries.isEmpty()) {
+            CenteredMessage("Rien à afficher pour l'instant.\nLancez « Tout mettre à jour » dans les Réglages.")
+            return
+        }
     }
 
     val list = rememberLazyListState()
     val removeFocus = remember { mutableMapOf<String, FocusRequester>() }
     Box(Modifier.fillMaxSize()) {
-        Backdrop(hero.image)
+        Backdrop(hero?.image)
         // Room above a focused card for the title of its row.
         TvKeepFocusedVisible(before = 52.dp) {
-            LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(bottom = 40.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                item(key = "hero") {
+            LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(top = if (hero == null) 24.dp else 0.dp, bottom = 40.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                if (hero != null) item(key = "hero") {
                     // Coming back up to its buttons shows it whole, not just the buttons.
                     HeroBlock(hero, Modifier.onFocusChanged { if (it.hasFocus) scope.launch { list.animateScrollToItem(0) } })
                 }
@@ -184,9 +201,9 @@ internal fun TvHomeScreen(
                         }
                     }
                 }
-                if (recents.isNotEmpty()) item(key = "channels") {
+                if (!recents.isNullOrEmpty()) item(key = "channels") {
                     HomeRow("Chaînes récentes") {
-                        items(recents, key = { it.streamId }) { ch -> ChannelCard(ch) { PlayerActivity.start(context, livePlayRequest(ch)) } }
+                        items(recents.orEmpty(), key = { it.streamId }) { ch -> ChannelCard(ch) { PlayerActivity.start(context, livePlayRequest(ch)) } }
                     }
                 }
                 tonight?.let { item(key = "tonight") { it() } }
@@ -258,12 +275,13 @@ private fun HeroBlock(hero: Hero, modifier: Modifier) {
             if (hero.progress > 0f) ZappProgress(hero.progress, Modifier.width(280.dp))
             plot?.let { Text(it, Modifier.widthIn(max = 420.dp), style = MaterialTheme.typography.bodyMedium, color = ZappColors.Soft, maxLines = 2, overflow = TextOverflow.Ellipsis) }
             Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                Button(hero.onPlay, Modifier.tvFocus(Pill, 1.05f)) {
-                    Icon(Icons.Default.PlayArrow, null)
-                    Text(hero.action, Modifier.padding(start = 6.dp))
+                // Both can open a page: coming back, the focus returns to the one pressed.
+                Button(hero.onPlay, Modifier.tvReturnFocus("hero:play").tvFocus(Pill, 1.05f)) {
+                    if (hero.onInfo != null) Icon(Icons.Default.PlayArrow, null, Modifier.padding(end = 6.dp))
+                    Text(hero.action)
                 }
-                OutlinedButton(
-                    hero.onInfo, Modifier.tvFocus(Pill, 1.05f),
+                if (hero.onInfo != null) OutlinedButton(
+                    hero.onInfo, Modifier.tvReturnFocus("hero:info").tvFocus(Pill, 1.05f),
                     colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(containerColor = ZappColors.Overlay.copy(alpha = 0.85f), contentColor = ZappColors.Chalk),
                 ) { Text("Plus d'infos") }
             }

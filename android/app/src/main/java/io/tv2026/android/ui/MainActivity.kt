@@ -431,7 +431,7 @@ private fun AppRoot(openRequest: MutableState<String?>) {
             Scaffold { padding ->
                 Row(Modifier.fillMaxSize().padding(padding)) {
                     // The Scaffold already keeps clear of the system bars (insets once, not twice);
-                    // six tabs don't fit every phone's height: the rail scrolls, centred when it fits.
+                    // the tabs don't fit every phone's height: the rail scrolls, centred when it fits.
                     NavigationRail(containerColor = MaterialTheme.colorScheme.background, windowInsets = androidx.compose.foundation.layout.WindowInsets(0)) {
                         Column(
                             Modifier.fillMaxHeight().verticalScroll(androidx.compose.foundation.rememberScrollState()),
@@ -445,6 +445,13 @@ private fun AppRoot(openRequest: MutableState<String?>) {
                                     label = { Text(tab.label, maxLines = 1, softWrap = false) },
                                 )
                             }
+                            // The search over everything: in portrait, the dock of Accueil and Mes titres.
+                            NavigationRailItem(
+                                selected = false,
+                                onClick = { nav.navigate(Tab.SEARCH.route) { launchSingleTop = true } },
+                                icon = { Icon(Tab.SEARCH.icon, null) },
+                                label = { Text(Tab.SEARCH.label, maxLines = 1, softWrap = false) },
+                            )
                         }
                     }
                     host(Modifier.weight(1f).fillMaxHeight())

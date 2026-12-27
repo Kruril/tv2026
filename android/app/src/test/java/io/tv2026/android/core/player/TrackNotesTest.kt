@@ -24,6 +24,13 @@ class TrackNotesTest {
     @Test fun `tracks the player cannot read are not called absent`() {
         val s = EngineSnapshot(audioTracks = listOf(fr), unreadableAudio = 1, unreadableSubtitles = 2)
         assertEquals("Une autre piste existe, mais ce lecteur ne sait pas la lire ici : essayez VLC.", TrackNotes.audio(s))
-        assertEquals("2 autres pistes existent, mais ce lecteur ne sait pas les lire ici : essayez VLC.", TrackNotes.subtitles(s))
+        assertEquals("2 pistes existent, mais ce lecteur ne sait pas les lire ici : essayez VLC.", TrackNotes.subtitles(s))
+    }
+
+    @Test fun `a track is only called another one when some can be read`() {
+        val none = EngineSnapshot(unreadableAudio = 1)
+        assertEquals("Une piste existe, mais ce lecteur ne sait pas la lire ici : essayez VLC.", TrackNotes.audio(none))
+        val some = EngineSnapshot(audioTracks = listOf(fr, en), unreadableAudio = 2)
+        assertEquals("2 autres pistes existent, mais ce lecteur ne sait pas les lire ici : essayez VLC.", TrackNotes.audio(some))
     }
 }

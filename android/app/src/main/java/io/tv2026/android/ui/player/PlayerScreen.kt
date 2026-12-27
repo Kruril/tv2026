@@ -150,8 +150,11 @@ fun PlayerScreen(
     var onBackground by remember { mutableStateOf(false) }
     var hasFocus by remember { mutableStateOf(true) }
     val astray = !hasFocus || (onBackground && controlsVisible)
-    LaunchedEffect(astray, controlsVisible, dialog, inPip) {
-        if (!tv || !astray || dialog != null || inPip) return@LaunchedEffect
+    // Not while something of the system is over the player (quick menu, assistant…): the focus
+    // can't be taken then, and this would ask for it on every frame. Starts again afterwards.
+    val windowFocused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
+    LaunchedEffect(astray, controlsVisible, dialog, inPip, windowFocused) {
+        if (!tv || !astray || dialog != null || inPip || !windowFocused) return@LaunchedEffect
         // Until it holds: the controls may be appearing or going at the same moment.
         while (true) {
             androidx.compose.runtime.withFrameNanos { }

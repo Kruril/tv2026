@@ -1,7 +1,9 @@
 package io.tv2026.android.ui.mine
 
 import io.tv2026.android.ui.common.TvTitle
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -48,7 +50,9 @@ fun MineScreen(section: MineSection, onSection: (MineSection) -> Unit, onOpenMov
     val tv = LocalTvMode.current
     Column(Modifier.fillMaxSize()) {
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = if (tv) 12.dp else 8.dp).tvChipRow(chips),
+            // Scrolls when a large font makes the three wider than the screen.
+            Modifier.fillMaxWidth().tvChipRow(chips).horizontalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = if (tv) 12.dp else 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             MineSection.entries.forEach { s ->
